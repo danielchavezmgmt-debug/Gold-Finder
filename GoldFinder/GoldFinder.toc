@@ -1,0 +1,44 @@
+## Interface: 16001
+## Title: Gold Finder
+## Version: 0.9.0-dev
+## Notes: Personal Auction House opportunity analysis for World of Warcraft Forever.
+## X-GoldFinder-Mode: Synthetic visual shell
+
+Currency.lua
+Config.lua
+Diagnostics.lua
+Providers.lua
+Listing.lua
+Order.lua
+Opportunity.lua
+Vendor.lua
+Fees.lua
+Confidence.lua
+Pricing.lua
+Market.lua
+LootTable.lua
+Eligibility.lua
+Materials.lua
+Probability.lua
+Disenchant.lua
+Comparison.lua
+Alternatives.lua
+Optimizer.lua
+Portfolio.lua
+Budget.lua
+Session.lua
+Results.lua
+Pipeline.lua
+Scan.lua
+Design.lua
+PreviewRecords.lua
+Ledger.lua
+History.lua
+Evidence.lua
+Interface.lua
+Panel.lua
+Window.lua
+Core.lua
+Foundation.lua
+Native.lua
+Bootstrap.xml

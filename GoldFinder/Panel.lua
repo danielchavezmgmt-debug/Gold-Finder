@@ -1,0 +1,477 @@
+local _,G=...
+local D=G.design
+local function money(n)
+    if not n then return "—" end
+    if n~=0 and math.abs(n)<1 then return n<0 and "−<1c" or "<1c" end
+    return (n<0 and "−" or "")..G.money.format(math.floor(math.abs(n)))
+end
+local function pct(n) return n and string.format("%.1f%%",n) or "—" end
+local function number(n) return n and string.format("%.0f",n) or "" end
+local function nextOf(list,current)
+    for i,v in ipairs(list) do if v==current then return list[i%#list+1] end end
+    return list[1]
+end
+local function profit(o)
+    if o.realized then return o.realized end
+    if o.net then return o.net-o.cost end
+    if o.whole then return o.whole+o.fraction/10000 end
+    if o.proceeds then return o.proceeds-o.basis-o.expense end
+    return o.profit
+end
+local function tone(n) return not n and "muted" or (n<0 and "negative" or "positive") end
+local function grade(o)
+    if o.confidence=="FIXED_SPREAD" then return "Fixed" end
+    if o.lootConfidence=="LOW" or o.confidence=="LOW" then return "Low" end
+    return ({HIGH="High",MODERATE="Medium",CANDIDATE="Verify"})[o.confidence] or "—"
+end
+local function risk(o)
+    local rank=o.risk or o.riskOrder
+    if type(rank)~="number" then rank=o.confirmed and 0 or 4 end
+    return ({[0]="Fixed","Low","Medium","High","Verify"})[rank] or "—"
+end
+local function details(u,o,group,line)
+    local p=u.portfolio
+    if p then
+        line(p.mode=="extended" and "Hypothetical only" or "Funded plan","gold")
+        line(({EXACT_OPTIMAL="Exact optimum",FEASIBLE_APPROXIMATION="Approximate allocation"})[p.status] or "No eligible purchases")
+        line(p.count.." purchases  ·  "..money(p.capital).." allocated")
+        line("Gold left  "..money(p.goldLeft).."   Extra  "..money(p.additional))
+        line("Budget remaining  "..money(p.remaining))
+        for _,k in ipairs({"VENDOR","MARKET","DISENCHANT"}) do
+            line(({VENDOR="Fixed vendor",MARKET="Conditional market",DISENCHANT="Expected materials"})[k].."  "..money(p.subtotal[k]))
+        end
+        line("Modeled  "..money(p.profit).."   "..pct(p.roi),"positive")
+        line("Sales and material values are uncertain.","warning")
+    end
+    if not o then return end
+    line((o.name or "Unknown item").."  × "..o.quantity,"gold")
+    line(D.labels[o.strategy].."  ·  "..grade(o).." confidence")
+    if not p then
+        line("Modeled net   +"..money(profit(o)),"positive")
+        line("Return on cost  "..pct(o.roi),"positive")
+    end
+    line("Acquisition  "..money(o.cost))
+    line("Posting  "..money(o.capital-o.cost))
+    line("Upfront  "..money(o.capital))
+    if p then
+        line("Modeled net  "..money(profit(o)).."   "..pct(profit(o)/o.cost*100),"positive")
+        return
+    end
+    if o.lootConfidence then line("Loot "..o.lootConfidence.." · "..risk(o).." risk","warning") end
+    if o.hypothetical then line("Shortfall  "..money(o.additional),"warning") end
+    line(o.confirmed and "Verified fixture · Recheck availability" or "Confirm listing and quantity","warning")
+    if o.strategy=="VENDOR" then line("Fixed NPC proceeds  "..money(o.gross))
+    elseif o.strategy=="MARKET" then
+        line("Estimated resale  "..money(o.gross))
+        line("Selling fees  "..money(o.fees).." · Sale uncertain")
+    else
+        line("Expected materials  "..money(o.gross))
+        line("If sold · Loss "..pct(o.projection.loss/100).."  Low "..money(o.projection.minimum))
+        line("Enchanting "..o.skill..(o.eligibility=="ELIGIBLE" and " · Eligible" or " · Requirement unmet"),"warning")
+    end
+    if u.expanded then
+        line(o.explanation)
+        if o.projection then
+            local b=o.projection.outcomes[u.expanded]
+            line("Outcome "..u.expanded.." · "..pct(b.weight/100).." · "..money(b.profit))
+            local m=b.basket.materials[u.material or 1]
+            line(m and ((m.name or "Material").." × "..m.quantity.."  "..money(m.sale.gross)) or "No drops")
+        elseif o.scenarios then
+            line("One relist  "..money(o.scenarios.relist[1].profit))
+            line("Break-even per unit  "..money(o.breakEven))
+        else line("NPC per unit  "..money(o.unitExit)) end
+    elseif group then
+        local same=group.byQuantity[o.quantity]
+        local safest
+        for _,k in ipairs({"VENDOR","MARKET","DISENCHANT"}) do
+            local e=same.exits[k]
+            if e and (not safest or (e.riskOrder or 0)<(safest.riskOrder or 0)) then safest=e end
+        end
+        if safest.strategy~=same.highest then
+            line("Best model "..(D.labels[same.highest] or "Tie").." · Lower risk "..D.labels[safest.strategy])
+        else line("Highest return and lowest risk · "..D.labels[safest.strategy]) end
+        for _,k in ipairs({"VENDOR","MARKET","DISENCHANT"}) do
+            local alt=group.exits[k]
+            if alt and alt~=o then line(D.labels[k].." × "..alt.quantity.."   "..money(alt.profit)) end
+        end
+    end
+end
+
+-- A host supplies isolated mouse widgets and a paint adapter. No native globals.
+function G.panel(create,parent,app,host)
+    local u,p,s=G.interface(app,host),app.prefs,app.scan
+    local root=create("Frame",nil,parent)
+    local widgets=u.controls
+    local refresh
+    -- Allocate the longest detail rail once, including the combined plan.
+    for i=0,16 do widgets["line"..(150+i*22)]=create("Button",nil,root) end
+    local function put(id,text,x,y,w,h,style,click,tip,edit)
+        local a=widgets[id]
+        if not a then
+            a=create(edit and "EditBox" or "Button",nil,root)
+            widgets[id]=a
+        end
+        a.active=true
+        if a.ClearAllPoints then a:ClearAllPoints() end
+        a:SetPoint("TOPLEFT",x,-y)
+        a:SetSize(w,h)
+        a:SetText(text)
+        a.paint=D.paint(id,style or "text",click~=nil)
+        host.paint(a,style or "text",tip or text,D)
+        if a.Show then a:Show() end
+        if not edit then
+            local handler
+            if click then handler=function()
+                if not a.active or u.closed then return end
+                u.error=nil
+                click()
+                refresh()
+            end end
+            a:SetScript("OnClick",handler)
+            if not click then a:Disable() elseif a.Enable then a:Enable() end
+        end
+        return a
+    end
+    local function input(key,value,x,y,w)
+        return put(key,number(value),x,y,w,30,"raised",nil,"Whole number",true)
+    end
+    local function amount(key,value,x,y)
+        local group=G.money.entry(widgets[key] or {},function(i,label)
+            local offset=({0,103,155})[i]
+            local width=i==1 and 84 or 33
+            local f=put(key..label,"",x+offset,y,width,30,"raised",nil,
+                ({"Gold","Silver 0–99","Copper 0–99"})[i],true)
+            put(key..label.."Label",label,x+offset+width,y,18,30,i==1 and "gold" or "muted")
+            return f
+        end)
+        widgets[key]=group
+        group:SetText(number(value))
+        return group
+    end
+    local function setting(k,v)
+        if not u:setting(k,v) then u.error="Check the value or finish processing first." end
+    end
+    local function settings()
+        amount("min",p.minimum,28,150)
+        put("applyMin","Set minimum",250,150,190,30,"gold",function() setting("minimum",widgets.min:GetText()) end)
+        local keys={"sort","descending","category","vendor","market","disenchant","maxRisk","allowLow","sound","minimap","compact"}
+        local labels={"Default sort","Descending","Category","Vendor","Market","Disenchant","Maximum risk","Allow low confidence","Completion sound","Minimap shortcut","Compact layout"}
+        for i,k in ipairs(keys) do
+            local v=p[k]
+            local cycle=({category=D.categories,sort=D.sorts,maxRisk={0,1,2,3,4}})[k]
+            local label=type(v)=="boolean" and (v and "On" or "Off") or D.labels[v] or v
+            put("set"..k,labels[i].."  ·  "..label,28+math.floor((i-1)/6)*340,200+(i-1)%6*44,320,34,"raised",
+                function() if cycle then setting(k,nextOf(cycle,v)) else setting(k,not v) end end)
+        end
+        put("reset","Restore defaults",28,480,190,32,"gold",function() u:reset() end)
+        put("tracking","Automatic tracking unavailable",240,480,330,32,"muted")
+    end
+    local titles={sale="Confirm sale · full or partial",gross="Gross sale with fee",material="Material sale",
+        expense="Record expense",relist="Relisting expense",list="Record listing",expire="Settle deposit / expiry",
+        change="Change exit",disenchant="Record disenchant",writeoff="Write off units",discard="Write off materials",
+        correct="Correct purchase",undo="Reverse last activity",remove="Remove erroneous investment",verify="Confirm purchase"}
+    local function actions(r,x,y)
+        local kinds={}
+        local function offer(k) kinds[#kinds+1]=k end
+        if not r.completed then
+            if r.source=="Confirmation required" then offer("verify")
+            else
+                if r.listed then offer("expire")
+                elseif r.left>0 then
+                    if r.strategy=="DISENCHANT" then offer("disenchant") else offer("sale") end
+                    if r.strategy=="MARKET" then offer("gross") offer("list") offer("relist") end
+                    offer("change") offer("writeoff")
+                end
+                if r.materialLeft>0 then offer("material") offer("discard") end
+                offer("expense")
+            end
+        end
+        offer("correct")
+        if r.revision>0 then offer("undo") end
+        offer("remove")
+        local k=u.action
+        local found=false
+        for _,name in ipairs(kinds) do if name==k then found=true end end
+        if not found then k=kinds[1] end
+        put("action",titles[k].."  ▾",x,y,208,32,"raised",function() u.action=nextOf(kinds,k) end,"Click to cycle actions")
+        put("edit","Open",x+211,y,67,32,"gold",function()
+            u.dialog={action=k,row=r,strategy=r.strategy,lot=0}
+            for i,m in ipairs(r.materials or {}) do if m.left>0 then u.dialog.lot=i break end end
+        end)
+    end
+    local function activity(l,d)
+        local x,y,k,r=math.floor(l.width/2)-240,112,d.action,d.row
+        local function label(id,t) put(id,t,x,y,250,30,"text") end
+        put("activity",titles[k].." · "..r.name,x,y,480,36,"gold")
+        y=y+45
+        local material=k=="material" or k=="discard"
+        if material then
+            local m=r.materials[d.lot]
+            put("lot","Lot "..d.lot.." · Item "..m.itemID.." · "..m.left.." left · Next",x,y,480,32,"raised",function()
+                for i=1,#r.materials do
+                    local j=(i+d.lot-1)%#r.materials+1
+                    if r.materials[j].left>0 then d.lot=j break end
+                end
+            end)
+            y=y+40
+        end
+        local hasQ=material or k=="sale" or k=="gross" or k=="correct" or k=="writeoff" or k=="disenchant"
+        if hasQ then
+            label("actQLabel",k=="correct" and "Purchased quantity" or "Units")
+            input("actQ",material and r.materials[d.lot].left or (k=="correct" and r.quantity or r.left),x+256,y,193)
+            y=y+40
+        end
+        local moneyKey=({list="deposit",expire="refund",correct="cost",expense="amount",
+            relist="amount",sale="amount",gross="amount",material="amount"})[k]
+        if moneyKey then
+            label("actMoneyLabel",({list="Deposit paid",expire="Refund (rest is lost)",correct="Actual purchase total",
+                expense="Extra cost, not already netted",relist="New nonrefundable cost",gross="Gross proceeds"})[k] or "Actual net proceeds")
+            amount("actMoney",k=="correct" and r.cost or nil,x+256,y)
+            y=y+40
+        end
+        if k=="gross" then
+            label("feeLabel","Fee excluded from gross")
+            amount("fee",0,x+256,y)
+            y=y+40
+        elseif k=="change" then
+            put("newExit",D.labels[d.strategy].." · Next",x,y,440,32,"raised",function()
+                d.strategy=nextOf({"VENDOR","MARKET","DISENCHANT"},d.strategy)
+            end)
+            y=y+40
+        elseif k=="disenchant" then
+            label("dropLabel","Item ID × count, e.g. 901x2,902x1")
+            put("drops","",x+256,y,214,30,"raised",nil,"Actual materials",true)
+            y=y+40
+        end
+        put("notice",({remove="Exclude this purchase and all of its results?",undo="Reverse the latest non-correction entry?",
+            expire="Settle the deposit before recording a sale.",list="Listing alone records no income."})[k]
+            or "Record only an action you already performed.",x,y,480,32,"warning")
+        put("save",k=="remove" and "Confirm removal" or "Confirm",x,y+50,224,34,"gold",function()
+            local e={kind=k,at=app.now()}
+            if hasQ then e.quantity=G.money.parse(widgets.actQ:GetText()) end
+            if moneyKey then e[moneyKey]=G.money.parse(widgets.actMoney:GetText()) end
+            if k=="gross" then e.fee=G.money.parse(widgets.fee:GetText()) end
+            if k=="change" then e.strategy=d.strategy end
+            if k=="remove" then e.confirmed=true end
+            if material then e.lot=d.lot end
+            if k=="disenchant" then
+                local text=widgets.drops:GetText()
+                if #text>512 then u.error="Use up to 16 material types." return end
+                e.drops={}
+                for pair in (text..","):gmatch("(.-),") do
+                    local id,q=pair:match("^%s*(%d+)%s*x%s*(%d+)%s*$")
+                    e.drops[#e.drops+1]={itemID=G.money.parse(id),quantity=G.money.parse(q)}
+                end
+            end
+            u:post(e)
+        end)
+        put("dismiss","Cancel",x+235,y+50,224,34,"raised",function() u.dialog=nil end)
+    end
+    local function dialog(l)
+        local d=u.dialog
+        if d.action then return activity(l,d) end
+        local x,y=math.floor(l.width/2)-230,148
+        put("dialog",u.book and "Record a manual purchase · Offline ledger" or "Record a manual purchase · Synthetic only",x,y,460,36,"gold")
+        put("identity",d.name,x,y+40,460,32,"raised")
+        for i,k in ipairs({"quantity","unit","cost"}) do
+            put("label"..k,({"Quantity purchased","Actual unit price","Total cost"})[i],x,y+40+i*40,245,30)
+            if i==1 then input(k,d[k],x+250,y+40+i*40,200) else amount(k,d[k],x+250,y+40+i*40) end
+        end
+        if u.book then put("unitHint","Enter unit or total. Clear all three fields of the unused amount.",x,y+239,452,16,"muted") end
+        put("exit","Intended exit · "..D.labels[d.strategy],x,y+206,450,32,"raised",function()
+            for _,k in ipairs({"quantity","unit","cost"}) do d[k]=G.money.parse(widgets[k]:GetText()) end
+            d.strategy=nextOf({"VENDOR","MARKET","DISENCHANT"},d.strategy)
+        end)
+        put("confirm","Confirm purchase",x,y+255,220,34,"gold",function()
+            if not u:confirm(widgets.quantity:GetText(),widgets.unit:GetText(),widgets.cost:GetText(),d.strategy) then
+                u.error=u.error or "Check quantity, unit and total. Leave unit blank for uneven lots."
+            end
+        end)
+        put("dismiss","Cancel",x+232,y+255,218,34,"raised",function() u.dialog=nil end)
+    end
+    refresh=function(delta)
+        for _,a in pairs(widgets) do
+            a.active=false
+            if a.Hide then a:Hide() else a:SetText("") end
+        end
+        if host.sync then host.sync(p,u) end
+        if u.closed then if root.Hide then root:Hide() end return end
+        local l,b=u:layout(),app.budget
+        local w,h=l.width,l.height
+        u:move(p.x,p.y)
+        if root.ClearAllPoints then root:ClearAllPoints() end
+        root:SetSize(w,h) root:SetPoint("TOPLEFT",p.x,-p.y)
+        host.paint(root,"base","Gold Finder",D)
+        put("brand","◇ Gold Finder",16,10,176,36,"gold")
+        put("offline",u.book and "OFFLINE · MANUAL" or "SYNTHETIC PREVIEW",198,10,160,36,"warning")
+        put("available","Gold  "..money(b and b.available),w-637,2,190,24)
+        put("chosen",(b and b.mode=="hypothetical" and "Hypothetical  " or "Budget  ")..money(b and b.limit),w-637,25,190,24,"gold")
+        amount("budget",b and b.limit,w-442,12)
+        put("apply","Apply",w-234,12,57,30,"raised",function()
+            local text=widgets.budget:GetText()
+            if not text or not u:budget(text) then u.error="Check gold, silver and copper." end
+        end)
+        put("restore","Use gold",w-172,12,74,30,"raised",function() u:budget(nil) end)
+        put("gear","⚙",w-94,12,34,30,"raised",function() u:navigate("Settings") end,"Settings")
+        put("close","×",w-50,12,34,30,"raised",function() u:close() end,"Close")
+        for i,k in ipairs(D.tabs) do
+            put(k,k,16+(i-1)*145,57,142,33,u.tab==k and "selected" or "surface",function() u:navigate(k) end)
+        end
+        local x=w-l.rail
+        local y=150
+        local function line(t,color)
+            local top=y
+            if u.tab=="Opportunities" and not u.portfolio then
+                local row=(y-150)/22
+                top=y+(row>=2 and 8 or 0)+(row>=4 and 8 or 0)+(row>=7 and 6 or 0)+(row>=11 and 6 or 0)
+            end
+            put("line"..y,t,x+12,top,l.rail-32,22,color)
+            y=y+22
+        end
+        if u.dialog then dialog(l)
+        elseif u.tab=="Settings" then settings()
+        else
+            local n=u:page(delta)
+            local o,group=u:detail()
+            local headers,keys,widths
+            if u.tab=="Opportunities" then
+                local busy=u.token or s.localToken or u.thread
+                local can=host.demo and app.session.state=="OPEN"
+                put("scan",busy and "Cancel" or (can and "Scan demo" or "Live scan disabled"),w-170,57,154,33,
+                    (busy or can) and "gold" or "disabled",busy and function() u:cancel() end or can and function() u:scan() end)
+                put("view",p.view=="combined" and "Combined" or "Individual",16,104,122,32,"raised",
+                    function() setting("view",p.view=="combined" and "individual" or "combined") end)
+                if p.view=="combined" then
+                    put("plan",u.plan=="extended" and "Hypothetical" or "Funded",145,104,146,32,"gold",function()
+                        if (host.samples and b.limit>b.available) or (s.model and s.model.plans.extended) then u.plan=u.plan=="funded" and "extended" or "funded" u.first=1
+                        else u.error="Set a budget above available gold for a hypothetical plan." end
+                    end)
+                else
+                    put("category",D.labels[p.category],145,104,122,32,"raised",function() setting("category",nextOf(D.categories,p.category)) end)
+                    put("risk",u.screenRisk and "Lower risk" or "All risks",274,104,112,32,"raised",function()
+                        local r=1 if u.screenRisk then r=nil end
+                        u:filter(p.category,p.sort,p.descending,r,u.highOnly)
+                    end)
+                    put("confidence",u.highOnly and "High only" or "All confidence",394,104,124,32,"raised",
+                        function() u:filter(p.category,p.sort,p.descending,u.screenRisk,not u.highOnly) end)
+                    put("gradeSort","Sort confidence",525,104,146,32,"raised",
+                        function() u:filter(p.category,"confidence",not p.descending,u.screenRisk,u.highOnly) end)
+                end
+                put("threshold","Minimum  "..money(p.minimum),x,104,l.rail-20,32,"raised",function() u:navigate("Settings") end)
+                headers={"Item","Qty","Exit","Cost","Upfront","Profit","ROI","Risk"}
+                widths={19,6,14,14,14,14,9,10}
+                keys={[4]="cost",[5]="capital",[6]="profit",[7]="roi",[8]="risk"}
+                details(u,o,group,line)
+                if o then
+                    if not u.portfolio then
+                        put("more",u.expanded and "Next / less" or "Calculations",x+6,h-86,124,32,"raised",function()
+                            if not u.expanded then u.expanded,u.material=1,1
+                            elseif o.projection and u.material<#o.projection.outcomes[u.expanded].basket.materials then u.material=u.material+1
+                            elseif o.projection and u.expanded<#o.projection.outcomes then u.expanded,u.material=u.expanded+1,1
+                            else u.expanded=nil end
+                        end)
+                    end
+                    local enabled=u.book or (host.examples and not host.samples)
+                    put("record","Record purchase",w-160,h-86,146,32,enabled and "gold" or "disabled",enabled and function() u:record() end)
+                elseif not u.portfolio then line(n>0 and "Details unavailable · Verify data" or u:status(),"muted") end
+            elseif u.tab=="Investments" then
+                local t=u.openTotals or G.activeTotals(u.data.active)
+                put("active",t.count.." active   ·   Outstanding "..money(t.basis).."   ·   Expenses "..money(t.expense),16,104,x-24,32)
+                if u.book then
+                    line("Active realized  "..money(t.realized),tone(t.realized))
+                    line("Deposits held  "..money(t.held))
+                    if o then
+                        line(o.name.."  #"..o.id,"gold")
+                        line(o.status,"warning")
+                        line(o.left.." / "..o.quantity.." equipment · "..o.materialLeft.." materials")
+                        line("Paid  "..money(o.cost).."  ·  "..o.source)
+                        line("Basis left  "..money(o.basis))
+                        line("Received  "..money(o.received))
+                        line("Expenses  "..money(o.expense))
+                        line("Realized  "..money(o.realized),tone(o.realized))
+                        line("Original "..D.labels[o.recommended].."  "..money(o.projection))
+                        line("Held  "..money(o.held).."  ·  Lost "..money(o.lost))
+                        line("Refunded  "..money(o.refunds))
+                        line("Corrections  "..o.corrections)
+                        actions(o,x+6,h-86)
+                    end
+                else
+                line("Known projections · "..t.unknown.." pending","gold")
+                line("Remaining proceeds  "..money(t.proceeds))
+                line("Remaining profit  "..money(t.profit),tone(t.profit))
+                if o then
+                    line(o.name,"gold") line(o.status,"warning")
+                    line(o.left.." of "..o.quantity.." left · "..D.labels[o.strategy])
+                    line("Paid "..money(o.cost).." · Fees "..money(o.expense))
+                    line("Projected net  "..money(profit(o)),tone(profit(o)))
+                    for _,action in ipairs(D.actions) do line(action.." · Future","disabled") end
+                end
+                end
+                headers={"Item","Qty","Left","Paid","Exit","Status",u.book and "Realized" or "Projected"}
+                widths={18,6,6,15,15,25,15}
+            else
+                local t=u.history
+                put("period",u.period==0 and "Lifetime" or "Last "..u.period.." days",16,104,140,32,"raised",function()
+                    u.period=nextOf({7,30,0},u.period) u.first=1
+                end)
+                put("strategy",D.labels[u.historyCategory],165,104,140,32,"raised",function()
+                    u.historyCategory=nextOf(D.categories,u.historyCategory) u.first=1
+                end)
+                line("Lifetime realized  "..money(t.lifetime),tone(t.lifetime))
+                line("Selected period · "..#t.rows.." completed","gold")
+                if u.book then
+                    line("Spent  "..money(t.spending).." · Completed "..money(t.cost))
+                    line("Net proceeds  "..money(t.net))
+                    line("Realized basis  "..money(t.basis))
+                    line("Fees  "..money(t.expense).."  ·  Lost "..money(t.losses))
+                    line("Written off  "..money(t.writeoffs))
+                    line("Closed lots · Model / actual","gold")
+                    line(money(t.projection).." / "..money(t.completedProfit))
+                else line("Cost  "..money(t.cost)) line("Net proceeds  "..money(t.net)) end
+                line((u.book and "Realized incl. partial  " or "Realized  ")..money(t.profit),tone(t.profit))
+                if not u.book then line("Projected  "..money(t.projection)) end
+                line("ROI "..pct(t.roi).."  ·  Wins "..pct(t.rate))
+                line("Best  "..(t.best and t.best.name or "—"))
+                for _,k in ipairs({"VENDOR","MARKET","DISENCHANT"}) do line(D.labels[k].."  "..money(t.by[k]),tone(t.by[k])) end
+                if u.book then
+                    put("outstanding","Open capital  "..money(t.outstanding),320,104,300,32,"muted")
+                    if o then actions(o,x+6,h-86) end
+                else line("Open capital · separate","muted") line(money(G.activeTotals(u.data.active).basis)) end
+                if o then line(o.name.." · "..o.source) end
+                headers={"Age","Item","Exit","Cost","Net","Projected","Realized"}
+                widths={8,19,14,14,15,15,15}
+            end
+            local left=16
+            local selected=u.selected[u:key()]
+            for j,label in ipairs(headers) do
+                local width=math.floor((x-30)*widths[j]/100)
+                local key=keys and not u.portfolio and keys[j]
+                put("head"..j,label..(key==p.sort and (p.descending and " ↓" or " ↑") or ""),left,150,width,27,"muted",
+                    key and function() u:filter(p.category,key,not (key==p.sort and p.descending),u.screenRisk,u.highOnly) end)
+                for i=1,l.visible do
+                    local r=u.pool[i].row
+                    if r then
+                        local name="◇ "..(r.name or "Unknown")
+                        local cells
+                        if r.net then cells={(r.age or u.history.day-math.floor(r.completed/86400)).."d",name,D.labels[r.finalExit or r.strategy],money(r.cost),money(r.net),money(r.projection),money(profit(r))}
+                        elseif r.left then cells={name,r.quantity,r.left,money(r.cost),D.labels[r.strategy],r.status,money(profit(r))}
+                        else cells={name,r.quantity,D.labels[r.strategy],money(r.cost),money(r.capital),money(profit(r)),pct(profit(r)*100/r.cost),risk(r)} end
+                        local style=(label=="Profit" or label=="Realized" or label=="Projected") and tone(label=="Projected" and r.projection or profit(r)) or (label=="Risk" and risk(r)=="High" and "warning")
+                        put("cell"..i.."_"..j,""..cells[j],left,179+(i-1)*l.row,width,l.row-1,
+                            style or (r==selected and "selected" or "surface"),function() u:select(r) end)
+                    end
+                end
+                left=left+width
+            end
+            if n==0 then put("empty",u.tab=="History" and "No completed investments" or "No matching rows",28,220,x-60,34,"muted") end
+            put("back","↑",16,h-78,35,28,"raised",function() u:page(-l.visible) end)
+            put("next","↓",56,h-78,35,28,"raised",function() u:page(l.visible) end)
+            put("count",(n==0 and 0 or u.first).." – "..math.min(n,u.first+l.visible-1).." of "..n,100,h-78,185,28,"muted")
+        end
+        put("status",u.error or (u.tab=="Opportunities" and u:status() or (u.book and "Manual ledger · No transaction execution" or "Synthetic examples · No transactions or saved history")),16,h-40,w-(host.samples and 100 or 32),30,u.error and "warning" or "muted")
+    end
+    host.mouse(root,function(delta) if not u.dialog then refresh(-delta) end end,
+        function(x,y) u:move(x,y) refresh() end)
+    refresh()
+    return root,refresh,u
+end
