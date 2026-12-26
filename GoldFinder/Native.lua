@@ -8,6 +8,27 @@ local function widget(api,kind,parent,template)
     end
     return api.CreateFrame(kind,nil,parent)
 end
+-- Only our own row owns the tooltip. Re-resolve recycled slots at hover time.
+function N.exitTip(tip,app,u,index,coins)
+    local model=app.scan.model
+    if not app.prefs.itemTips or not model or not app.auction:usable() or u.tab~="Opportunities" or u.portfolio
+        or not u.pool[index] then return false end
+    local row=u.pool[index].row
+    if not row then return false end
+    local o,group=model:detail(row)
+    local best=group and o and group.byQuantity[o.quantity]
+    if not best or not o.link or not o.confirmed or not model:available() then return false end
+    app.ownTip=true
+    local ok=pcall(tip.SetHyperlink,tip,o.link)
+    app.ownTip=nil
+    if not ok then return false end
+    local label=G.design.labels[best.highest] or "Equal exits"
+    tip:AddLine("Gold Finder / Best evaluated exit: "..label,1,0.82,0)
+    tip:AddLine(S.format(coins,"tip","Modeled profit +"..G.money.format(best.profit)),0.6,1,0.6)
+    tip:AddLine(S.format(coins,"tip","NPC "..G.money.format(o.gross).." / ROI "..string.format("%.1f%%",o.roi)),1,1,1)
+    tip:AddLine("Vendor only. Verify buyout and NPC price.",1,1,1)
+    return true
+end
 local function create(api,kind,parent,id,click)
     if kind=="Frame" then
         local frame=widget(api,kind,parent,"BackdropTemplate")
@@ -34,7 +55,7 @@ local function create(api,kind,parent,id,click)
     local cell=id and id:match("^cell")
     local tab=tabs[id]
     local template=tab and "PanelTabButtonTemplate" or
-        ((click or id=="scan" or id=="record") and not cell and not id:match("^head") and "UIPanelButtonTemplate")
+        ((click or id=="diagStart" or id=="diagFinish" or id=="scan" or id=="record") and not cell and not id:match("^head") and "UIPanelButtonTemplate")
     local a=widget(api,"Button",parent,template)
     local f=a.GetFontString and a:GetFontString()
     if not f then
@@ -49,7 +70,8 @@ local function create(api,kind,parent,id,click)
     local function enter()
         if a.gfHint and api.GameTooltip then
             api.GameTooltip:SetOwner(a,"ANCHOR_RIGHT")
-            api.GameTooltip:SetText(a.gfHint)
+            local ok,shown=pcall(function() return a.gfTip and a.gfTip(api.GameTooltip) end)
+            if not ok or not shown then api.GameTooltip:SetText(a.gfHint) end
             api.GameTooltip:Show()
         end
     end
@@ -67,6 +89,7 @@ local function window(api,app,mini)
     local screen=api.UIParent
     local host={examples=app.preview,samples=app.preview and N.samples(),
         mode=app.preview and "SYNTHETIC DEMO" or "CHARACTER"}
+    host.review=app.review
     host.auction,host.clock=app.auction,api.GetTimePreciseSec or api.GetTime
     local root,refresh,u
     local coins=S.currency(api)
@@ -75,10 +98,11 @@ local function window(api,app,mini)
         if app.warning then return "Settings could not be loaded. Original saved data preserved." end
         if not app.budget then return "Character funds unavailable. Scanning disabled." end
         local a=app.auction
+        if app.review and (app.review.job or app.review.message) then return app.review:status() end
         if a and a.message then return a.message end
         if app.ledgerStatus then return app.ledgerStatus end
-        if a and a.shown and a.enabled then return "Arm, select equipment in WoW, then confirm its item ID. Local results only." end
-        return (app.ahStatus or "Auction House status unavailable").." / Item scan unavailable / Examples: /goldfinder demo"
+        if a and a.shown and a.enabled then return "Deep Dive ready / "..app.review:status() end
+        return app.review:status()
     end
     local function dimensions()
         local w,h=screen:GetWidth(),screen:GetHeight()
@@ -90,6 +114,10 @@ local function window(api,app,mini)
     end
     local function factory(kind,_,parent,id,click)
         local a=create(api,kind,parent,id,click)
+        local index=id and id:match("^cell(%d+)_1$")
+        if index and app.auction then
+            a.gfTip=function(tip) return N.exitTip(tip,app,u,tonumber(index),coins) end
+        end
         if kind=="Frame" then
             root=a
             host.scroll=S.scroll(api,root,function(delta) refresh(delta) end)
@@ -143,7 +171,7 @@ local function window(api,app,mini)
         end)
         frame:SetScript("OnHide",function()
             frame:StopMovingOrSizing()
-            if app.auction then app.auction:stop() end
+            if app.auction then app.auction:stop() app.review:clear() end
         end)
         -- Resize by scaling the entire preset, keeping the table and rail together.
         for _,direction in ipairs({-1,1}) do
@@ -211,8 +239,14 @@ function N.install(api,name)
             end
             w.refresh()
         end
+        app.vendorLookup=N.vendorLookup(api)
+        app.review=G.marketStore.bind(api,app,update)
         app.auction=N.auction(api,app,ports,update)
+        app.passive=N.passive(api)
+        N.itemTips(api,app)
         driver.lifecycle=N.observeWindow(api,app.session,function(status,shown)
+            app.passive:boundary(shown)
+            app.review.scan:cancel("BOUNDARY")
             app.auction:boundary(shown)
             app.ahStatus=status
             update()
@@ -287,10 +321,12 @@ function N.install(api,name)
         driver:SetScript("OnEvent",function(_,signal)
             if signal=="PLAYER_LOGIN" then login()
             elseif signal=="PLAYER_MONEY" and logged then
+                app.review:clear()
                 if app.auction.phase then app.auction:stop("Balance changed. Recheck listings.") end
                 N.balance(api,app)
                 update()
             elseif signal=="PLAYER_LOGOUT" then
+                app.passive:boundary(false)
                 app.auction:stop()
                 driver:SetScript("OnUpdate",nil)
                 if not app.warning and api.GoldFinderDB==saved then

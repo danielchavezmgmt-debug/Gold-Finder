@@ -5,7 +5,7 @@ G.config = C
 function C.load(saved)
     local prefs = { schema = 1, minimum = 1000, vendor = true, market = true,
         disenchant = true, sort = "profit", descending = true, view = "individual",
-        allowLow = true, maxRisk = 4, sound = false, minimap = true, compact = false, scale=100, orbitX=293, orbitY=293, category="all", x=40, y=40 }
+        allowLow = true, maxRisk = 4, sound = false, itemTips = true, minimap = true, compact = false, scale=100, orbitX=293, orbitY=293, category="all", x=40, y=40 }
     if saved == nil then return prefs end
     if type(saved) ~= "table" or saved.schema ~= 1 then return prefs, "SCHEMA" end
     local warning

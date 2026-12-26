@@ -39,6 +39,7 @@ function G.interface(app,host)
     end
     function u:navigate(tab)
         if not allowed(D.tabs,tab) and tab~="Settings" then return false end
+        if host.review and tab~="Opportunities" then host.review:clear() end
         if host.auction and host.auction.phase and tab~="Opportunities" then host.auction:stop("Item scan closed.") end
         self.tab,self.first,self.dialog,self.error,self.expanded=tab,1,nil,nil,nil
         return true
@@ -65,6 +66,7 @@ function G.interface(app,host)
     end
     function u:close()
         self:cancel()
+        if host.review then host.review:clear() end
         self.closed,self.dialog=true,nil
     end
     function u:budget(text)
@@ -72,7 +74,9 @@ function G.interface(app,host)
         local amount=M.parse(text)
         if text~=nil and not amount then return false end
         self.plan="funded"
-        return app:setBudget(amount)
+        local ok,why=app:setBudget(amount)
+        if ok and host.review and (host.review.rows or host.review.job) then host.review:start(self) end
+        return ok,why
     end
     function u:setting(key,v)
         if s.state=="PROCESSING" or self.thread then return false end
@@ -109,7 +113,10 @@ function G.interface(app,host)
         local same=p.sort==sort and p.descending==desc
         p.category,p.sort,p.descending=category,sort,desc
         self.first,self.screenRisk,self.highOnly,self.dialog=1,risk,high,nil
-        if not model then return true end
+        if not model then
+            if host.review and not same then host.review:sort(self) end
+            return true
+        end
         if same and not self.order and not risk and not high then self.filtered=nil return true end
         local generation=app.session.generation
         local left,deadline
@@ -182,6 +189,10 @@ function G.interface(app,host)
             else self.history=G.historyTotals(self.data.history,self.period,self.historyCategory) end
             return self.history.rows
         end
+        if host.review and host.review.rows and self.tab=="Opportunities" then
+            if (p.category~="all" and p.category~="VENDOR") or self.screenRisk or self.highOnly then return {} end
+            return host.review.rows
+        end
         if host.samples and self.tab=="Opportunities" then return host.samples(self) end
         if not s.model or self.tab~="Opportunities" or not s.model:available() then return {} end
         if p.view=="combined" then
@@ -228,6 +239,7 @@ function G.interface(app,host)
     function u:detail()
         local o=self.selected[self:key()]
         if not o then return end
+        if host.review and host.review.rows and self.tab=="Opportunities" then return o end
         if host.samples and self.tab=="Opportunities" then return o end
         if self.tab=="Opportunities" and (not s.model or not s.model:available()) then return end
         if self.tab=="Opportunities" and not self.portfolio then

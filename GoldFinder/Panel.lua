@@ -30,6 +30,22 @@ local function risk(o)
     return ({[0]="Fixed","Low","Medium","High","Verify"})[rank] or "—"
 end
 local function details(u,o,group,line)
+    if o and u.host.review and u.host.review.rows then
+        local asks,median=G.marketStore.history(u.host.review.db,o.link)
+        line(o.name,"gold")
+        line("Historical asking price / unit","warning")
+        line("Acquisition  "..money(o.cost))
+        line("Vendor proceeds  "..money(o.gross))
+        line("Potential  +"..money(o.profit).." / "..pct(o.roi),"positive")
+        line("Observed at floor  "..o.depth)
+        line("Median ask  "..money(median))
+        line(#asks.." scans / no verified sales")
+        local evidence=u.host.review:evidence(o.link)
+        line(evidence and "Low confidence / asking data" or "Insufficient resale data","warning")
+        line(o.hypothetical and "Hypothetical only" or "Availability unknown","warning")
+        line("Check a current listing in Deep Dive.")
+        return
+    end
     local p=u.portfolio
     if p then
         line(p.mode=="extended" and "Hypothetical only" or "Funded plan","gold")
@@ -73,7 +89,12 @@ local function details(u,o,group,line)
         line("Enchanting "..o.skill..(o.eligibility=="ELIGIBLE" and " · Eligible" or " · Requirement unmet"),"warning")
     end
     if u.expanded then
-        line(o.explanation)
+        if u.host.auction and o.strategy=="VENDOR" then
+            local tiers=u.host.auction.tiers
+            local depth=tiers and tiers[o.link] and tiers[o.link][o.cost]
+            line("At this price  "..(depth or "unknown").." single lots")
+            line("Resale and disenchant unverified.")
+        else line(o.explanation) end
         if o.projection then
             local b=o.projection.outcomes[u.expanded]
             line("Outcome "..u.expanded.." · "..pct(b.weight/100).." · "..money(b.profit))
@@ -155,11 +176,60 @@ function G.panel(create,parent,app,host)
     local function setting(k,v)
         if not u:setting(k,v) then u.error="Check the value or finish processing first." end
     end
+    local function diagnostics()
+        local d=app.passive
+        if not d or u.closed or u.tab~="Settings" or u.dialog then return end
+        local r=d.log
+        local x=700
+        local width=u:layout().width-x-16
+        local half=math.floor((width-6)/2)
+        local function label(id,y,text,style)
+            put("diag"..id,text,x,y,width,21,style or "text")
+        end
+        local function state(v) return v and "Ready" or "Busy" end
+        local function seconds(t) return string.format("%.3f s",t) end
+        label("Title",144,"Passive AH diagnostics","gold")
+        local can=d.shown and not d.active
+        put("diagStart","Start Diagnostics",x,168,half,30,can and "raised" or "disabled",can and function()
+            if not d:start(true) then u.error="Observation unavailable. Check the visible native Auction House." end
+        end)
+        put("diagFinish","Finish Diagnostics",x+half+6,168,half,30,d.active and "gold" or "disabled",
+            d.active and function() d:finish() end)
+        label("State",201,d.active and "Active / 180 s maximum" or "Inactive / "..(r and r.reason or
+            (d.shown and "Ready to start" or "Open the AH")),d.active and "positive" or "muted")
+        if not r then
+            label("Base",224,"Counts and readiness only.")
+            label("Last",245,"No requests or saved log.")
+            return
+        end
+        label("Base",224,"Baseline   "..r.base.." / "..state(r.baseReady))
+        label("Last",245,(r.final and "Final" or "Last observed").."   "..r.last.." / "..state(r.ready),"gold")
+        label("Elapsed",266,r.total.." events / "..seconds(r.elapsed).." elapsed")
+        label("Changes",287,r.changes.." count changes / "..r.busy.." busy events")
+        label("Span",308,r.total>0 and ("First +"..seconds(r.times[1]).." / "..r.counts[1]..
+            "   Last +"..seconds(r.lastAt)) or "No replication events")
+        label("Stable",329,(r.lastAt==0 and "No measured interval" or
+            "Unchanged span  "..seconds(r.lastAt-r.changedAt)),"muted")
+        label("Head",352,"Event     Elapsed     Count     Readiness","gold")
+        local pages=math.max(1,math.ceil(r.total/6))
+        local page=math.min(pages,d.page or pages)
+        for i=1,6 do
+            local k=(page-1)*6+i
+            label("Event"..i,353+21*i,k<=r.total and string.format("#%d   +%.3f   %d   %s",
+                k,r.times[k],r.counts[k],state(r.states[k])) or "")
+        end
+        put("diagPrev","<",x,505,40,28,"raised",function() d.page=math.max(1,page-1) end)
+        put("diagPage",page.." / "..pages,x+45,505,width-135,28,"muted")
+        put("diagNext",">",x+width-90,505,40,28,"raised",function() d.page=math.min(pages,page+1) end)
+        put("diagEnd","Last",x+width-48,505,48,28,"raised",function() d.page=nil end)
+        label("Note",540,"Stable counts do not prove completion.","muted")
+    end
     local function settings()
+        if app.passive then app.passive.redraw=diagnostics diagnostics() end
         amount("min",p.minimum,28,150)
         put("applyMin","Set minimum",250,150,190,30,"gold",function() setting("minimum",widgets.min:GetText()) end)
-        local keys={"sort","descending","category","vendor","market","disenchant","maxRisk","allowLow","sound","minimap","compact"}
-        local labels={"Default sort","Descending","Category","Vendor","Market","Disenchant","Maximum risk","Allow low confidence","Completion sound","Minimap shortcut","Compact layout"}
+        local keys={"sort","descending","category","vendor","market","disenchant","maxRisk","allowLow","sound","minimap","compact","itemTips"}
+        local labels={"Default sort","Descending","Category","Vendor","Market","Disenchant","Maximum risk","Allow low confidence","Completion sound","Minimap shortcut","Compact layout","Item tooltips"}
         for i,k in ipairs(keys) do
             local v=p[k]
             local cycle=({category=D.categories,sort=D.sorts,maxRisk={0,1,2,3,4}})[k]
@@ -294,6 +364,7 @@ function G.panel(create,parent,app,host)
         put("dismiss","Cancel",x+232,y+255,218,34,"raised",function() u.dialog=nil end)
     end
     refresh=function(delta)
+        if app.passive then app.passive.redraw=nil end
         for _,a in pairs(widgets) do
             a.active=false
             if a.Hide then a:Hide() else a:SetText("") end
@@ -357,22 +428,37 @@ function G.panel(create,parent,app,host)
                 local busy=u.token or s.localToken or u.thread
                 local can=host.demo and app.session.state=="OPEN"
                 local a=host.auction
+                local review=host.review
+                if a and review then
+                    put("finder","Scan Market",458,57,125,33,"disabled",function()
+                        u.error=G.finder.blocked
+                    end,review:status())
+                    if a.phase~="confirm" then
+                        put("last",review.job and "Cancel review" or review.rows and "Close review" or "Last scan",
+                            590,57,122,33,"raised",function()
+                                if review.rows or review.job then review:clear() u:select(nil)
+                                elseif review.db and review.db:latest() then review:start(u)
+                                else u.error=review:status() end
+                            end)
+                    end
+                end
                 if a and a.enabled and a.shown and b then
                     local cancel=a.phase=="working" or a.phase=="armed"
                     if a.phase=="confirm" then
                         put("abort","Cancel",w-280,57,97,33,"raised",function() a:stop("Cancelled.") end)
                     end
-                    put("scan",cancel and "Cancel" or a.phase=="confirm" and a.label or "Arm item scan",
+                    put("scan",cancel and "Cancel" or a.phase=="confirm" and a.label or "Deep Dive",
                         w-170,57,154,33,"gold",function()
+                            if review then review:clear() end
                             if cancel then a:stop("Cancelled.") else a:click(u) end
                         end)
                 else
                 put("scan",busy and "Cancel" or (can and "Scan demo" or "Live scan disabled"),w-170,57,154,33,
                     (busy or can) and "gold" or "disabled",busy and function() u:cancel() end or can and function() u:scan() end)
                 end
-                put("view",p.view=="combined" and "Combined" or "Individual",16,104,122,32,"raised",
-                    function() setting("view",p.view=="combined" and "individual" or "combined") end)
-                if p.view=="combined" then
+                put("view",review and (review.rows or review.job) and "Unit leads" or p.view=="combined" and "Combined" or "Individual",16,104,122,32,"raised",
+                    function() if review and (review.rows or review.job) then u.error="Verify listings in Deep Dive before allocating." return end setting("view",p.view=="combined" and "individual" or "combined") end)
+                if p.view=="combined" and not (review and review.rows) then
                     put("plan",u.plan=="extended" and "Hypothetical" or "Funded",145,104,146,32,"gold",function()
                         if (host.samples and b.limit>b.available) or (s.model and s.model.plans.extended) then u.plan=u.plan=="funded" and "extended" or "funded" u.first=1
                         else u.error="Set a budget above available gold for a hypothetical plan." end
@@ -393,7 +479,9 @@ function G.panel(create,parent,app,host)
                 widths={19,6,14,14,14,14,9,10}
                 keys={[4]="cost",[5]="capital",[6]="profit",[7]="roi",[8]="risk"}
                 details(u,o,group,line)
-                if o then
+                if o and review and review.rows then
+                    put("record","Verify first",w-160,h-86,146,32,"disabled")
+                elseif o then
                     if not u.portfolio then
                         put("more",u.expanded and "Next / less" or "Calculations",x+6,h-86,124,32,"raised",function()
                             if not u.expanded then u.expanded,u.material=1,1
@@ -407,7 +495,14 @@ function G.panel(create,parent,app,host)
                 elseif not u.portfolio then
                     if host.mode and not app.preview then
                         line(host.auction and host.auction.enabled and "One equipment search only" or "Manual scanning disabled","muted")
-                        line("No auction requests sent.")
+                        if host.auction and host.auction.summary then
+                            local summary=host.auction.summary
+                            line("Lowest buyout  "..money(summary.cost))
+                            line("NPC proceeds  "..money(summary.npc))
+                            line("Spread  "..money(summary.npc-summary.cost))
+                            line("Single lots at floor  "..summary.depth)
+                            line("Check filters, budget and minimum.")
+                        else line("No auction requests sent.") end
                     else line(n>0 and "Details unavailable · Verify data" or u:status(),"muted") end
                 end
             elseif u.tab=="Investments" then
@@ -510,7 +605,7 @@ function G.panel(create,parent,app,host)
                 end
                 left=left+width
             end
-            if n==0 then put("empty",u.tab=="History" and "No completed investments" or u.tab=="Investments" and "No active investments" or host.auction and s.model and "No matches. Check budget, vendor filter and minimum profit." or host.mode and not app.preview and "No live results. Type /goldfinder demo for isolated examples." or "No matching rows",28,220,x-60,34,"muted") end
+            if n==0 then put("empty",u.tab=="History" and "No completed investments" or u.tab=="Investments" and "No active investments" or host.review and host.review.rows and "No matching historical leads" or host.auction and s.model and "No matches. Check budget, vendor filter and minimum profit." or host.mode and not app.preview and "No live results. Type /goldfinder demo for isolated examples." or "No matching rows",28,220,x-60,34,"muted") end
             put("back",host.mode and "<" or "↑",16,h-78,35,28,"raised",function() u:page(-l.visible) end)
             put("next",host.mode and ">" or "↓",56,h-78,35,28,"raised",function() u:page(l.visible) end)
             put("count",(n==0 and 0 or u.first).." – "..math.min(n,u.first+l.visible-1).." of "..n,100,h-78,185,28,"muted")

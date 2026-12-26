@@ -32,7 +32,8 @@ function N.auction(api,app,ports,update)
             gate(nil)
             session:change(self.shown and "UNAVAILABLE" or "CLOSED")
         end
-        self.phase,self.message,self.label=nil,message,nil
+        self.summary=nil
+        self.phase,self.message,self.label,self.tiers=nil,message,nil,nil
     end
     function a:boundary(shown)
         self.shown=shown
@@ -112,6 +113,12 @@ function N.auction(api,app,ports,update)
             ports.facts[key]={identity=key,name=name,price=price,sellable=true,verified=true,
                 fresh=true,complete=true,valueVerified=true}
         end
+        local tier=job.tiers[link] or {}
+        tier[row.total]=(tier[row.total] or 0)+1
+        job.tiers[link]=tier
+        if not job.floor or row.total<job.floor.cost then
+            job.floor={link=link,cost=row.total,npc=ports.facts[key].price}
+        end
         job.rows[#job.rows+1]=row
         return true
     end
@@ -140,7 +147,8 @@ function N.auction(api,app,ports,update)
         if not (s.localToken or job.view.token or job.view.thread) then
             if not s.model or not current() or not complete(h,k) then return false end
             frame:SetScript("OnUpdate",nil)
-            a.phase="done"
+            a.phase,a.tiers,a.summary="done",job.tiers,job.floor
+            a.summary.depth=a.tiers[a.summary.link][a.summary.cost]
             a.message=job.accepted.."/"..job.count.." verified single buyouts, "..#s.model.all..
                 " qualifying. One item snapshot only. Recheck price and NPC sale."
             update()
@@ -184,7 +192,7 @@ function N.auction(api,app,ports,update)
         job.token=s:start(true)
         if not job.token then return false end
         view.token=job.token
-        job.rows,job.ids,job.sum,job.index={},{},0,1
+        job.rows,job.ids,job.sum,job.index,job.tiers={},{},0,1,{}
         a.phase,a.message="working","Checking "..job.count.." auctions for vendor spreads..."
         frame:SetScript("OnUpdate",pump)
         return true

@@ -92,6 +92,11 @@ function P.aggregate(data,ctx,exclude)
         local d=periods[day]
         if not d or r.unit<d.unit or (r.unit==d.unit and r.time<d.time) then periods[day]=r end
     end
+    return P.periods(e,periods,ctx,b.cap)
+end
+
+-- Input periods are independent daily asking floors. Times in hours.
+function P.periods(e,periods,ctx,cap)
     local prices,recent,dev={},{},{}
     for _,r in pairs(periods) do
         local age=ctx.now-r.time
@@ -110,7 +115,7 @@ function P.aggregate(data,ctx,exclude)
     e.dispersion=P.median(dev)/e.median
     -- With two periods the upper observation alone could inflate their midpoint.
     e.anchor=math.min(e.current,e.median,e.recentMedian,prices[#prices-1])
-    e.limit=math.min(b.cap,math.floor(e.depth/2))
+    e.limit=math.min(cap,math.floor(e.depth/2))
     e.confidence=G.confidence(e)
     return e
 end
