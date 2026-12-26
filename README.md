@@ -1,6 +1,6 @@
 # Gold Finder
 
-Version 0.14.0-dev · World of Warcraft Forever · Interface 16001
+Version 0.14.1-dev · World of Warcraft Forever · Interface 16001
 
 The complete addon is in GoldFinder/. No custom artwork or external libraries are required. This version uses native UI components and awaits in-game verification.
 
@@ -12,6 +12,10 @@ The complete addon is in GoldFinder/. No custom artwork or external libraries ar
 - Run your own native Auction House search, click Deep Dive before selecting an equipment result, check the name and ID, then click Scan ID. Only one complete search of up to 128 auctions is supported. Results expire after 15 seconds. Deep Dive sends no queries.
 - Only single nonstacking weapon and armor buyouts with verified cached vendor values are considered. Compare the indicated spread with the actual listing and merchant before acting. Results can change.
 - Open Record purchase to prepare a draft, then confirm only after purchasing manually. All transactions remain manual. No transaction observation, market or disenchant pricing.
+
+## Scan progress
+
+Watch the Opportunities footer for collected keys. Once the full shared browse arrives, the meter measures validation and vendor analysis. Only a committed snapshot reaches 100%. Options shows the most recent attempt for this session. Opening Options during a scan cancels it. Wait for an outcome first. No separate diagnostics are required.
 
 ## Summary leads
 

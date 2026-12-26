@@ -254,6 +254,13 @@ function G.panel(create,parent,app,host)
                 function() if cycle then setting(k,nextOf(cycle,v)) else setting(k,not v) end end)
         end
         put("reset","Restore defaults",28,480,190,32,"gold",function() u:reset() end)
+        local trace=app.browse and app.browse.last
+        if trace then
+            put("attempt","Last market attempt / "..trace.stage.." / "..trace.elapsed.."s / query "..trace.call,28,514,660,21,"gold")
+            put("signals","Sent "..trace.sent.." / ready checks "..trace.ready.." / updated "..trace.updated.." / added "..trace.added..
+                " / continuations "..trace.more.." / pages "..trace.pages,28,535,660,21)
+            put("observed",trace.keys.." keys / "..trace.processed.." processed / "..(trace.interrupt or trace.outcome or "Active"),28,556,660,21)
+        end
         put("tracking","Automatic tracking unavailable",240,480,330,32,"muted")
     end
     local titles={sale="Confirm sale · full or partial",gross="Gross sale with fee",material="Material sale",
@@ -399,6 +406,7 @@ function G.panel(create,parent,app,host)
         put("chosen",(b and b.mode=="hypothetical" and "Hypothetical  " or "Budget  ")..money(b and b.limit),w-678,25,231,24,"gold")
         amount("budget",b and b.limit,w-442,12)
         put("apply","Apply",w-234,12,57,30,"raised",function()
+            if app.browse and app.browse.active then u.error="Finish the scan before changing budget." return end
             local text=widgets.budget:GetText()
             if not text or not u:budget(text) then u.error="Check gold, silver and copper." end
         end)
@@ -447,10 +455,13 @@ function G.panel(create,parent,app,host)
                 local review=host.review
                 if a and review then
                     local browse=app.browse
+                    if host.progress then
+                        local label=put("scanProgress","Market",277,h-80,x-301,23,"gold")
+                        host.progress(label,x-301)
+                    end
                     put("finder",browse.active and "Cancel scan" or "Scan Market",458,57,125,33,
                         browse.active and "warning" or "gold",function()
                             if browse.active then browse:cancel() return end
-                            browse.message=nil
                             local ok,why=browse:start(u,true)
                             if not ok then u.error=why or G.finder.blocked end
                         end,review:status())

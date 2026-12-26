@@ -6,7 +6,8 @@ local first="AUCTION_HOUSE_BROWSE_RESULTS_UPDATED"
 local more="AUCTION_HOUSE_BROWSE_RESULTS_ADDED"
 local sent="AUCTION_HOUSE_THROTTLED_MESSAGE_SENT"
 local ready="AUCTION_HOUSE_THROTTLED_SYSTEM_READY"
-local events={first,more,sent,ready,"AUCTION_HOUSE_BROWSE_FAILURE",
+local response="AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED"
+local events={first,more,sent,ready,response,"AUCTION_HOUSE_BROWSE_FAILURE",
     "AUCTION_HOUSE_THROTTLED_MESSAGE_QUEUED","AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED",
     "ITEM_SEARCH_RESULTS_UPDATED","COMMODITY_SEARCH_RESULTS_UPDATED"}
 local function nonnegative(v) return v==nil or valid(v) end
@@ -58,10 +59,43 @@ function S.bind(api,app,update)
         f:SetScript("OnEvent",nil)
         for _,name in ipairs(events) do pcall(f.UnregisterEvent,f,name) end
     end
-    function s:cancel(reason)
-        if not job then return end
+    -- The trace retains only counters and fixed labels, never rows or native errors.
+    local function finish(j,outcome)
+        local d=j.trace
+        d.outcome=outcome
+        d.elapsed=math.floor(j.now-j.start)
+        d.keys,d.pages=j.n,j.pages
+        if j.finder then j.finder:cancel() end
         detach()
-        self.message=reason or "Summary cancelled. Previous scan retained."
+        s.message=outcome
+    end
+    function s:cancel(reason)
+        if job then finish(job,"Cancelled / "..(reason or "player stopped scan")) end
+    end
+    function s:progress()
+        local j=job
+        local left=review.scan:remaining()
+        local suffix=not left and " / cooldown unknown" or left>0 and " / "..left.."s cooldown" or ""
+        if j then
+            if j.verify then
+                local done=j.finder and (j.n+j.finder.processed) or j.index-1
+                local pct=math.min(99,math.floor(100*done/(2*j.n)))
+                return (j.finder and "Processing leads " or "Validating keys ")..pct.."%"..suffix,pct
+            end
+            local dots=string.rep(".",1+math.floor((j.now-j.start)*3)%3)
+            return (j.pages==0 and "Starting scan" or "Scanning "..j.n.." keys")..dots..suffix
+        end
+        if self.last and self.message==self.last.outcome and self.last.outcome then
+            if self.last.complete then return "Complete 100%"..suffix,100 end
+            if suffix~="" then return self.last.outcome:match("^[^/]+")..suffix end
+        end
+        if suffix~="" then return "Market"..suffix end
+        if app.auction.shown and not app.auction.phase and not app.passive.active and app.budget and review.db
+            and api.C_AuctionHouse and type(api.C_AuctionHouse.IsThrottledMessageSystemReady)=="function" then
+            local ok,r=pcall(api.C_AuctionHouse.IsThrottledMessageSystemReady)
+            if ok and r==true then return "Ready" end
+        end
+        return "Market / AH unavailable or busy"
     end
     local function check(j)
         return j==job and api.GoldFinderThrottle==throttle and app.auction.shown and app.session.generation==j.generation
@@ -69,35 +103,62 @@ function S.bind(api,app,update)
             and clock()<j.deadline and clock()>=j.start
     end
     local function abort(msg)
-        s:cancel(msg or "Shared AH traffic or changed results. Scan discarded.")
-        update()
+        if not job then return end
+        finish(job,"Failed / "..(msg or "Shared browse results changed."))
+        update(true)
     end
     local function dispatch(j,initial)
         local h=j.h
         assert(check(j) and h.IsThrottledMessageSystemReady()==true)
+        j.signalled=nil
         j.expected=initial and first or more
         j.dispatched,j.sent,j.waitReady=clock(),false,false
         if initial then
             local now=api.GetServerTime()
             assert(valid(now) and now>0 and valid(now+901) and review.scan:remaining()==0)
             throttle.untilTime=now+901
-            h.SendBrowseQuery({searchString="",sorts={},filters={},itemClassFilters={}})
+            j.trace.call="reserved, calling"
+            local accepted=h.SendBrowseQuery({searchString="",sorts={},filters={},itemClassFilters={}})
+            j.trace.call=accepted==false and "rejected" or "returned"
+            if accepted==false and job==j then abort("Initial query rejected.") end
         else
             assert(h.HasFullBrowseResults()==false)
-            h.RequestMoreBrowseResults()
+            j.trace.stage="continuation"
+            j.trace.more=j.trace.more+1
+            if h.RequestMoreBrowseResults()==false and job==j then abort("Continuation rejected.") end
         end
     end
     local function onSignal(j,name,rows)
-        if not check(j) then return abort() end
+        local d=j.trace
+        j.now=clock()
+        if name==first then d.updated=d.updated+1 elseif name==more then d.added=d.added+1 end
+        if not check(j) then return abort("Session ended or expired.") end
         if (j.expected or j.waitReady) and clock()-j.dispatched>=20 then
             return abort("Late browse signal. No retry.")
         end
-        if name==ready then
-            if j.h.IsThrottledMessageSystemReady()==true then j.waitReady=false end
+        if name==ready or name==response then
+            local available=j.h.IsThrottledMessageSystemReady()
+            if type(available)~="boolean" then return abort("Readiness unavailable.") end
+            -- Native state can settle after the event handler returns.
+            j.signalled=true
+            if available then j.waitReady=false end
+            d.ready=d.ready+1
             return
         end
-        if name==sent and j.expected and not j.sent then j.sent=true return end
-        if name~=j.expected then return abort() end
+        if name==sent then
+            d.sent=d.sent+1
+            if j.expected and not j.sent then j.sent=true return end
+        end
+        if name~=j.expected then
+            d.interrupt=name
+            return abort(({
+                AUCTION_HOUSE_BROWSE_FAILURE="Native browse failure.",
+                AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED="Native request dropped.",
+                AUCTION_HOUSE_THROTTLED_MESSAGE_QUEUED="Native queue busy."
+            })[name] or "Unexpected AH traffic. See Options.")
+        end
+        d.stage="collection"
+        s.message="Receiving shared results. Keep AH open."
         -- Accept only the expected transition. Events do not attest a sender.
         j.expected=nil
         local page=name==first and j.h.GetBrowseResults() or rows
@@ -116,7 +177,7 @@ function S.bind(api,app,update)
             if not key then return abort("Unreadable browse data. Previous scan retained.") end
             local v=j.items[key]
             if j.verify then
-                if not v or v[1]~=price or v[2]~=quantity or v[3]~=eligible or not v[4] then return abort() end
+                if not v or v[1]~=price or v[2]~=quantity or v[3]~=eligible or not v[4] then return abort("Validation mismatch.") end
                 v[4]=nil
             else
                 if v then return abort("Repeated browse key. Previous scan retained.") end
@@ -130,15 +191,19 @@ function S.bind(api,app,update)
         if j.index>#page then j.page=nil end
     end
     local function advance(j)
-        if not check(j) then return abort("Summary expired or AH unavailable. Previous scan retained.") end
         local now=clock()
-        if now>=j.nextDraw then
-            j.nextDraw=now+0.5
-            s.message=(j.verify and "Checking" or "Scanning").." shared browse / "..j.pages.." pages / "..j.n.." keys"
-            update()
+        j.now=now
+        if now>=j.deadline then return abort("Scan timed out during "..j.trace.stage..".") end
+        if not check(j) then return abort("AH session unavailable.") end
+        if j.waitReady and j.signalled then
+            local available=j.h.IsThrottledMessageSystemReady()
+            if type(available)~="boolean" then return abort("Readiness unavailable.") end
+            j.waitReady=not available
         end
         if j.expected or j.waitReady then
-            if now-j.dispatched>=20 then abort("Browse response or readiness timeout. No retry.") end
+            if now-j.dispatched>=20 then
+                abort(j.expected and "Browse response timeout." or "Readiness timeout.")
+            end
             return
         end
         if j.page then
@@ -163,30 +228,54 @@ function S.bind(api,app,update)
             -- One final cumulative read. Reconcile by key, allowing the client to reorder.
             local all=j.h.GetBrowseResults()
             if #all~=j.n then return abort("Final browse count changed. Previous scan retained.") end
+            j.trace.stage="validation"
             j.page,j.index,j.verify=all,1,true
             return
         end
-        if not check(j) or not review.db:publishSummary(j.at,j.keys,j.items) then return abort() end
-        detach()
-        s.message=nil
-        review:start(j.view)
-        update()
+        if not j.finder then
+            -- Reuse the same key and price tables. The candidate stays private
+            -- through the final incremental valuation and sort.
+            j.trace.stage="processing"
+            local candidate=G.marketStore.open({schema=1,scans={}})
+            if not candidate:publishSummary(j.at,j.keys,j.items) then return abort("Invalid candidate.") end
+            local source=G.marketStore.source(candidate,app.vendorLookup,api)
+            j.finder=G.finder.begin(source,app.budget,app.prefs,clock,true)
+            if not j.finder then return abort("Cannot validate opportunity input.") end
+            return
+        end
+        local rows=j.finder:step()
+        j.trace.processed=j.finder.processed
+        if rows==false then return end
+        if not rows then return abort("Opportunity processing failed.") end
+        j.trace.stage="commit"
+        local result=j.n.." shared keys / "..j.finder.unresolved.." unvalued / "..#rows.." leads / verify in Deep Dive"
+        if not check(j) or api.GoldFinderMarket~=review.db.raw or not review.db:publishSummary(j.at,j.keys,j.items) then
+            return abort("Snapshot commit rejected.")
+        end
+        review:clear()
+        review.rows,review.message=rows,result
+        j.trace.complete=true
+        finish(j,"Complete / "..result)
+        j.view:select(nil)
+        j.view.first=1
+        update(true)
     end
     local function begin(view)
         if api.GoldFinderThrottle~=throttle or not app.auction.shown or app.auction.phase or app.passive.active or not app.budget
-            or not review.db or not clock or not api.AuctionHouseFrame:IsVisible() then return false end
+            or review.job or not review.db or not clock or not api.AuctionHouseFrame:IsVisible() then return false end
         local h=api.C_AuctionHouse
         for _,name in ipairs({"SendBrowseQuery","GetBrowseResults","RequestMoreBrowseResults",
             "HasFullBrowseResults","IsThrottledMessageSystemReady"}) do
             if type(h[name])~="function" then return false end
         end
-        if h.IsThrottledMessageSystemReady()~=true then return false end
+        if h.IsThrottledMessageSystemReady()~=true then return false,"Native AH busy." end
         local left=review.scan:remaining()
-        if not left or left>0 then return false,review:status() end
+        if not left or left>0 then return false,left and ("Cooldown "..left.."s") or "Cooldown unavailable." end
         local start=clock()
         local j={h=h,view=view,generation=app.session.generation,start=start,deadline=start+180,
-            nextDraw=start+0.5,at=api.GetServerTime(),n=0,pages=0,keys={},items={}}
+            trace=s.last,now=start,at=api.GetServerTime(),n=0,pages=0,keys={},items={}}
         job,s.active=j,true
+        j.trace.stage="registration"
         f:SetScript("OnEvent",function(_,name,rows)
             if job==j and not pcall(onSignal,j,name,rows) then abort("Browse event unavailable. No retry.") end
         end)
@@ -194,24 +283,39 @@ function S.bind(api,app,update)
             assert(api.C_EventUtils.IsEventValid(name)==true and f:RegisterEvent(name)~=false
                 and f:IsEventRegistered(name)==true)
         end
-        review:clear()
         app.auction.message=nil
-        view:select(nil)
-        s.message="Waiting for shared browse results..."
+        j.trace.stage="dispatch"
+        s.message="Starting scan / keep AH open and avoid competing searches."
         f:SetScript("OnUpdate",function()
-            if job==j and not pcall(advance,j) then abort("Browse interrupted. No retry.") end
+            if job==j and not pcall(advance,j) then abort("Interrupted during "..j.trace.stage..". No retry.") end
         end)
         dispatch(j,true)
-        return job==j
+        if job~=j then return false,s.message end
+        j.trace.stage="collection"
+        s.message="Query returned / waiting for shared results. Keep AH open."
+        return true
     end
     function s:start(view,manual)
         if job or manual~=true or not view or view.closed or view.tab~="Opportunities" then return false end
+        -- A blocked click must not destroy the previous request trace.
+        local left=review.scan:remaining()
+        if left and left>0 then return false,"Cooldown "..left.."s. Last attempt in Options." end
+        local d={stage="preflight",call="not called",sent=0,updated=0,added=0,more=0,ready=0,processed=0,keys=0,pages=0,elapsed=0}
+        self.last=d
         local ok,began,why=pcall(begin,view)
-        if not ok then
-            self:cancel("Browse unavailable or dispatch interrupted. No retry.")
+        if not ok and job then
+            if d.call=="reserved, calling" then d.call="error after reservation" end
+            finish(job,"Failed / "..d.stage.." error. No retry.")
             return false,self.message
         end
-        return began,why
+        if not ok or not began then
+            if not d.outcome then
+                d.outcome="Rejected / "..(why or G.finder.blocked)
+                self.message=d.outcome
+            end
+            return false,why
+        end
+        return true
     end
     return s
 end

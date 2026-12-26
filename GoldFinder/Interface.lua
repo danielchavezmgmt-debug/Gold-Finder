@@ -72,6 +72,7 @@ function G.interface(app,host)
         self.closed,self.dialog=true,nil
     end
     function u:budget(text)
+        if app.browse and app.browse.active then return false end
         if s.state=="PROCESSING" then return false end
         local amount=M.parse(text)
         if text~=nil and not amount then return false end
@@ -81,6 +82,7 @@ function G.interface(app,host)
         return ok,why
     end
     function u:setting(key,v)
+        if app.browse and app.browse.active then return false end
         if s.state=="PROCESSING" or self.thread then return false end
         if key=="minimum" then v=M.parse(v) end
         if v==nil or p[key]==nil or key=="schema" then return false end
@@ -108,6 +110,7 @@ function G.interface(app,host)
     end
     -- Sort only references. A job never publishes an unfinished list.
     function u:filter(category,sort,desc,risk,high)
+        if app.browse and app.browse.active then return false end
         if not allowed(D.categories,category) or not allowed(D.sorts,sort) or type(desc)~="boolean"
             or (risk~=nil and (not M.valid(risk) or risk>4)) or self.thread or s.state=="PROCESSING" then return false end
         local model=s.model

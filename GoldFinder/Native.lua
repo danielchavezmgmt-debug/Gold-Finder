@@ -154,7 +154,32 @@ local function window(api,app,mini)
         a.gfHint=hint==text and formatted or S.format(coins,id,hint,icon)
         a:EnableMouse(a.paint.hover~=nil)
     end
+    local meter
+    function host.progress(label,width)
+        if not meter then
+            meter=api.CreateFrame("StatusBar",nil,label)
+            meter:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+            meter:SetMinMaxValues(0,100)
+            meter:SetPoint("TOPLEFT",label,"BOTTOMLEFT",0,0)
+        end
+        meter:SetSize(width,5)
+        local elapsed=0
+        local function paint()
+            local text,percent=app.browse:progress()
+            label:SetText(text)
+            meter:SetValue(percent or 0)
+            local left=app.review.scan:remaining()
+            if not app.browse.active and (not left or left==0) then meter:SetScript("OnUpdate",nil) end
+        end
+        -- Only a visible countdown or active scan needs a display tick.
+        meter:SetScript("OnUpdate",function(_,dt)
+            elapsed=elapsed+(dt or 0)
+            if elapsed>=(app.browse.active and 0.25 or 1) then elapsed=0 paint() end
+        end)
+        paint()
+    end
     function host.sync(_,view)
+        if meter then meter:SetScript("OnUpdate",nil) end
         if app.auction then app.auction:sync(view) end
         dimensions()
         if mini then
@@ -230,14 +255,14 @@ function N.install(api,name)
         local app=G.new(saved,ports)
         driver.app=app
         local windows,mini={},nil
-        local function update()
+        local function update(force)
             local w=windows.character
             if not w then return end
             w.view.book=app.ledger
             if not w.root:IsShown() or w.view.dialog then return end
             local fields=w.view.controls
             for _,a in pairs(fields) do
-                if a.HasFocus and a:HasFocus() then return end
+                if force~=true and a.HasFocus and a:HasFocus() then return end
             end
             w.refresh()
         end
@@ -248,10 +273,8 @@ function N.install(api,name)
         app.browse=G.summary.bind(api,app,update)
         N.itemTips(api,app)
         driver.lifecycle=N.observeWindow(api,app.session,function(status,shown)
-            local interrupted=app.browse.active
             app.browse:cancel("AH session ended. Previous scan retained.")
             if app.review.job then app.review:clear() end
-            if not interrupted then app.browse.message=nil end
             app.passive:boundary(shown)
             app.review.scan:cancel("BOUNDARY")
             app.auction:boundary(shown)
@@ -328,6 +351,7 @@ function N.install(api,name)
         driver:SetScript("OnEvent",function(_,signal)
             if signal=="PLAYER_LOGIN" then login()
             elseif signal=="PLAYER_MONEY" and logged then
+                app.browse:cancel("Balance changed.")
                 app.review:clear()
                 if app.auction.phase then app.auction:stop("Balance changed. Recheck listings.") end
                 N.balance(api,app)
