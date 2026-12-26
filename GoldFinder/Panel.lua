@@ -36,9 +36,10 @@ local function details(u,o,group,line)
         if o.supply then
             line("Summary only / check live listings","warning")
             line("Item "..o.itemID.." / level "..o.level)
+            if o.suffix and o.suffix~=0 then line("Suffix "..o.suffix) end
             line("Lowest ask  "..money(o.cost))
             line("Total listed  "..o.supply.." / floor qty unknown")
-            line("Base NPC price  "..money(o.gross))
+            line("NPC price  "..money(o.gross))
             line("Potential +"..money(o.profit).." / "..pct(o.roi),"positive")
             local at=u.host.review.db:latest().at
             line("Observed  "..(u.host.stamp and u.host.stamp(at) or at))
@@ -281,10 +282,33 @@ function G.panel(create,parent,app,host)
                 put("outcome",t.outcome or "Active",28,264,650,24)
                 if t.interrupt then put("interruption",t.interrupt,28,294,650,24,"warning") end
             end
+            local v=app.review.stats
+            if v then
+                local function metric(i,text)
+                    put("metric"..i,text,28,322+25*i,650,24,i==0 and "gold" or "text")
+                end
+                metric(0,"Latest valuation / "..v.total.." keys / "..v.valued.." valued / "..v.qualified.." qualifying")
+                metric(1,"Item data unavailable "..(v.uncached+v.missing).." (uncached "..v.uncached..") / metadata loads "..v.requested)
+                metric(2,"Unverified variant or identity "..v.identity.." / ambiguous auction "..v.auction)
+                metric(3,"Unsupported category "..v.category.." / stack or unknown stack size "..v.stack)
+                metric(4,"Missing NPC price "..v.price.." / zero sale value "..v.zero.." / other "..v.other)
+                metric(5,"Valued exclusions / no profit "..v.loss.." / below minimum "..v.minimum)
+                metric(6,"Over budget "..v.budget.." / vendor disabled "..v.filtered)
+                metric(7,"Suffix keys "..v.suffixKeys.." / valued "..v.suffixValued.." (included above)")
+                metric(8,"First exclusion wins. Budget is checked before profit. Filters affect visible rows.")
+            end
             return
         end
         if u.advanced then
             put("defaults","Advanced settings",28,158,350,24,"gold")
+            if app.auction and app.auction.shown and app.auction.enabled and app.budget and not app.passive.active then
+                put("inspect","Inspect next AH selection",28,402,245,32,"raised",function()
+                    u:navigate("Opportunities")
+                    app.review:clear() u:select(nil)
+                    app.browse.message=nil
+                    app.auction:click(u)
+                end,"Choose your own item in the Auction House, then confirm its identity.")
+            end
             choice("sort","Default sort",D.sorts,28,198)
             choice("category","Category",D.categories,28,240)
             choice("maxRisk","Maximum risk",{0,1,2,3,4},28,282)
@@ -450,23 +474,25 @@ function G.panel(create,parent,app,host)
         if root.ClearAllPoints then root:ClearAllPoints() end
         root:SetSize(w,h) root:SetPoint("TOPLEFT",p.x,-p.y)
         host.paint(root,"base","Gold Finder",D)
-        put("brand","Gold Finder",(w-340)/2,5,340,29,"gold")
+        put("brand","Gold Finder",(w-300)/2,2,300,22,"gold")
         if not host.mode or app.preview then put("offline",host.mode or "OFFLINE",16,6,220,24,"warning") end
         put("close","",w-41,5,30,30,"raised",function() u:close() end,"Close")
+        local tabWidth=host.measureTabs and host.measureTabs() or 166
+        local tabStart=(w-tabWidth*3-8)/2
         for i,k in ipairs(D.tabs) do
-            put(k,k,(w-462)/2+(i-1)*156,37,150,30,u.tab==k and "selected" or "surface",function() u:navigate(k) end)
+            put(k,k,tabStart+(i-1)*(tabWidth+4),34,tabWidth,32,u.tab==k and "selected" or "surface",function() u:navigate(k) end)
         end
-        local fy=h-46
-        put("available","Gold  "..money(b and b.available),16,fy,206,30)
-        put("budgetTitle","Budget",224,fy,58,30)
-        amount("budget",b and b.limit,284,fy)
-        put("apply","Apply",496,fy,56,30,"raised",function()
+        local fy=h-48
+        put("available","Gold  "..money(b and b.available),16,fy,188,30)
+        put("budgetTitle","Budget",212,fy,58,30)
+        amount("budget",b and b.limit,274,fy)
+        put("apply","Apply",492,fy,64,30,"raised",function()
             if app.browse and app.browse.active then u.error="Finish the scan before changing budget." return end
             local text=widgets.budget:GetText()
             if not text or not u:budget(text) then u.error="Check gold, silver and copper." end
         end)
-        put("restore","Reset",558,fy,56,30,"raised",function() u:budget(nil) end)
-        put("chosen",app.preview and money(b and b.limit) or b and b.mode=="hypothetical" and "Hypothetical only" or "",620,fy,w-794,30,
+        put("restore","Reset",562,fy,64,30,"raised",function() u:budget(nil) end)
+        put("chosen",app.preview and money(b and b.limit) or b and b.mode=="hypothetical" and "Hypothetical only" or "",634,fy,w-808,30,
             b and b.mode=="hypothetical" and "warning" or "muted")
         put("gear","Options",w-166,fy,82,30,"raised",function() u:navigate("Settings") end)
         local x=w-l.rail
@@ -483,7 +509,7 @@ function G.panel(create,parent,app,host)
             put("line"..y,t,x+12,top,l.rail-32,22,color,nil,nil,nil,icon)
             y=y+22
         end
-        local total
+        local total,fullWidth
         local function cards(items)
             local width=math.floor((x-32)/#items)
             for i,pair in ipairs(items) do
@@ -508,33 +534,28 @@ function G.panel(create,parent,app,host)
                 local review=host.review
                 if a and review then
                     local browse=app.browse
-                    if host.progress then
-                        local label=put("scanProgress","Market",152,104,w-674,23,"gold")
-                        host.progress(label,w-674)
-                    end
-                    put("finder",browse.active and "Cancel scan" or "Scan Market",16,102,126,32,
-                        browse.active and "warning" or "gold",function()
-                            if browse.active then browse:cancel() return end
-                            local ok,why=browse:start(u,true)
-                            if not ok then u.error=why or G.finder.blocked end
-                        end,review:status())
+                    fullWidth=not o and not u.portfolio and not a.phase
+                    if fullWidth then x=w end
                     if a.phase=="done" then
-                        put("endInspection","Close listings",w-512,102,120,32,"raised",function() a:stop() u:select(nil) end)
-                    elseif not browse.active and not a.phase then
-                        put("last",review.job and "Cancel review" or review.rows and "Close review" or "Last scan",
-                            w-512,102,120,32,"raised",function()
-                                browse.message=nil
-                                if review.rows or review.job then review:clear() u:select(nil)
-                                elseif review.db and review.db:latest() then review:start(u)
-                                else u.error=review:status() end
-                            end)
+                        put("endInspection","Back to market",16,102,150,32,"raised",function() a:stop() u:select(nil) end)
+                    elseif not a.phase then
+                        local width=w-450
+                        if host.progress then
+                            local label=put("scanProgress","Market",178,102,width,24,"gold")
+                            host.progress(label,width)
+                        end
+                        put("finder",browse.active and "Cancel scan" or "Scan Market",16,102,150,32,
+                            browse.active and "warning" or "gold",function()
+                                if browse.active then browse:cancel() return end
+                                if review.job then u.error="Finish loading saved results first." return end
+                                local ok,why=browse:start(u,true)
+                                if not ok and not browse.message then u.error=why or G.finder.blocked end
+                            end,"Scan once at the open Auction House. Stay here until completion.")
+                        local last=review.db and review.db:latest()
+                        if last then put("fresh","Last scan  "..host.stamp(last.at),w-258,102,242,32,"muted") end
                     end
-                end
-                if a then
-                    -- Only expose inspection for a lead, an empty AH view or
-                    -- the active manual confirmation. Never issue an item query.
-                    if a.enabled and a.shown and b and not app.browse.active and not review.job and
-                        a.phase~="done" and (a.phase or not o or review.rows) then
+                    if a.enabled and a.shown and b and not browse.active and not review.job and a.phase~="done"
+                        and (a.phase or (o and review.rows)) then
                         local cancel=a.phase=="working" or a.phase=="armed"
                         if a.phase=="confirm" then
                             put("abort","Cancel",x+6,h-86,90,30,"raised",function() a:stop("Cancelled.") end)
@@ -545,25 +566,26 @@ function G.panel(create,parent,app,host)
                                 local lead=review.rows and o
                                 if review.rows then review:clear() u:select(nil) end
                                 if cancel then a:stop("Cancelled.") else a:click(u,lead) end
-                            end,"Click before selecting the item in your own Auction House search.")
+                            end,"Click before selecting this item in your own Auction House search.")
                     end
                 else
                     put("scan",busy and "Cancel" or (can and "Scan demo" or "Live scan disabled"),16,102,154,32,
                         (busy or can) and "gold" or "disabled",busy and function() u:cancel() end or can and function() u:scan() end)
                 end
-                if not (review and (review.rows or review.job)) then
-                    put("view",p.view=="combined" and "Combined" or "Individual",w-382,102,126,32,"raised",
-                        function() setting("view",p.view=="combined" and "individual" or "combined") end)
+                if not a or a.phase=="done" then
+                    put("view",p.view=="combined" and "Budget allocation" or "Single purchases",181,102,184,32,"raised",
+                        function() setting("view",p.view=="combined" and "individual" or "combined") end,
+                        "Switch between evaluating each purchase and allocating one budget across verified listings.")
+                    if p.view=="combined" then
+                        put("plan",u.plan=="extended" and "Hypothetical" or "Funded",373,102,150,32,"gold",function()
+                            if (host.samples and b.limit>b.available) or (s.model and s.model.plans.extended) then u.plan=u.plan=="funded" and "extended" or "funded" u.first=1
+                            else u.error="Set a budget above available gold for a hypothetical plan." end
+                        end)
+                    else
+                        put("category","Exit / "..D.labels[p.category],373,102,178,32,"raised",function() setting("category",nextOf(D.categories,p.category)) end)
+                    end
                 end
-                if p.view=="combined" and not (review and review.rows) then
-                    put("plan",u.plan=="extended" and "Hypothetical" or "Funded",w-246,102,146,32,"gold",function()
-                        if (host.samples and b.limit>b.available) or (s.model and s.model.plans.extended) then u.plan=u.plan=="funded" and "extended" or "funded" u.first=1
-                        else u.error="Set a budget above available gold for a hypothetical plan." end
-                    end)
-                else
-                    put("category",D.labels[p.category],w-246,102,135,32,"raised",function() setting("category",nextOf(D.categories,p.category)) end)
-                end
-                headers={"Item","Exit",review and review.rows and "Potential" or "Profit",review and review.rows and "Floor" or "Cost","ROI"}
+                headers={"Item","Exit",review and review.rows and "Potential" or "Profit",review and review.rows and "Lowest ask" or "Cost","ROI"}
                 widths={34,16,20,18,12}
                 keys={[3]="profit",[4]="cost",[5]="roi"}
                 details(u,o,group,line)
@@ -578,7 +600,7 @@ function G.panel(create,parent,app,host)
                     end
                     local enabled=u.book or (host.examples and not host.samples)
                     put("record","Record purchase",w-160,h-86,146,32,enabled and "gold" or "disabled",enabled and function() u:record() end)
-                elseif not o and not u.portfolio then
+                elseif not fullWidth and not o and not u.portfolio then
                     if host.mode and not app.preview then
                         line(app.browse.active and "Vendor comparisons" or "Verify equipment listings","muted")
                         if host.auction and host.auction.summary then
@@ -686,17 +708,40 @@ function G.panel(create,parent,app,host)
                         else cells={name,D.labels[r.strategy],money(profit(r)),money(r.cost),pct(profit(r)*100/r.cost)} end
                         local style=(label=="Profit" or label=="Potential" or label=="Realized" or label=="Projected") and tone(label=="Projected" and r.projection or profit(r)) or (label=="Risk" and risk(r)=="High" and "warning")
                         put("cell"..i.."_"..j,""..cells[j],left,179+(i-1)*l.row,width,l.row-1,
-                            style or (r==selected and "selected" or "surface"),function() u:select(r) end,nil,nil,host.samples and true or r.itemID)
+                            style or (r==selected and "selected" or "surface"),function()
+                                if host.review and host.review.rows and selected==r then u:select(nil) else u:select(r) end
+                            end,nil,nil,host.samples and true or r.itemID)
                     end
                 end
                 left=left+width
             end
-            if n==0 then put("empty",u.tab=="History" and "No completed investments" or u.tab=="Investments" and "No active investments" or host.review and host.review.rows and "No matching historical leads" or host.auction and s.model and "No matches. Check budget, vendor filter and minimum profit." or app.browse and app.browse.active and "Keep the AH open. Do not search or scan elsewhere." or host.mode and not app.preview and "Scan the market or check an equipment listing." or "No matching rows",28,220,x-60,34,"muted") end
-            put("back",host.mode and "<" or "↑",16,h-78,35,28,"raised",function() u:page(-l.visible) end)
-            put("next",host.mode and ">" or "↓",56,h-78,35,28,"raised",function() u:page(l.visible) end)
-            put("count",(n==0 and 0 or u.first).." – "..math.min(n,u.first+l.visible-1).." of "..n,100,h-78,185,28,"muted")
+            if n==0 then
+                local empty=u.tab=="History" and "No completed investments" or u.tab=="Investments" and "No active investments"
+                    or host.auction and s.model and "No matching listings. Check budget and filters." or "No matching rows"
+                if u.tab=="Opportunities" and host.review and not s.model then
+                    local r=host.review
+                    if r.failed then empty="Saved results unavailable."
+                    elseif r.job or app.browse.active and not r.rows then empty=""
+                    elseif host.auction.phase then empty="Select the item in the Auction House and confirm its identity."
+                    elseif not r.rows then empty="Scan the market to find profitable opportunities."
+                    elseif #r.rows>0 or not p.vendor then empty="No matches. Check opportunity filters in Options."
+                    else empty="No profitable opportunities found." end
+                end
+                if empty~="" then put("empty",empty,28,220,x-60,34,"muted") end
+            end
+            if u.tab=="Opportunities" and host.review and host.review.rows then
+                local v=host.review.stats
+                if v and v.valued<v.total then
+                    put("coverage","Some items could not be evaluated.",n==0 and 28 or 288,n==0 and 256 or h-78,360,26,"warning")
+                end
+            end
+            if n>l.visible then
+                    put("back",host.mode and "<" or "↑",16,h-78,35,28,"raised",function() u:page(-l.visible) end)
+                put("next",host.mode and ">" or "↓",56,h-78,35,28,"raised",function() u:page(l.visible) end)
+                put("count",u.first.." – "..math.min(n,u.first+l.visible-1).." of "..n,100,h-78,185,28,"muted")
+            end
         end
-        if host.scroll then host.scroll(l,total,u.first) end
+        if host.scroll then host.scroll(l,total,u.first,fullWidth) end
         put("status",u.error or (host.status and host.status()) or (u.tab=="Opportunities" and u:status() or (host.samples and "Synthetic demonstration only / No game data or saved transactions") or (u.book and "Manual ledger · No transaction execution" or "Synthetic examples · No transactions or saved history")),16,71,w-32,24,u.error and "warning" or "muted")
     end
     host.mouse(root,function(delta) if not u.dialog then refresh(-delta) end end,

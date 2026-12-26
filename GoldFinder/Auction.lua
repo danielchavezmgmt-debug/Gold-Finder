@@ -1,9 +1,9 @@
 local _,G=...
 local N,valid=G.foundation,G.money.valid
 local function positive(n) return valid(n) and n>0 end
-local function plain(k)
+local function supported(k)
     return k and positive(k.itemID) and valid(k.itemLevel or 0) and
-        (k.itemSuffix or 0)==0 and (k.battlePetSpeciesID or 0)==0 and
+        valid(k.itemSuffix or 0) and (k.battlePetSpeciesID or 0)==0 and
         (k.craftedSecondaryStat1 or 0)==0 and (k.craftedSecondaryStat2 or 0)==0
 end
 local changed="ITEM_SEARCH_RESULTS_UPDATED"
@@ -62,10 +62,10 @@ function N.auction(api,app,ports,update)
     local function signal(event,k,auction)
         if event=="AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" then return false end
         if a.phase=="armed" and event:find("THROTTLED") then return true end
-        if a.phase~="armed" or event~=changed or auction~=nil or not plain(k)
+        if a.phase~="armed" or event~=changed or auction~=nil or not supported(k)
             or not visible() or job.generation~=session.generation or clock()>=job.untilTime then return false end
-        if job.target and (job.target~=k.itemID or (job.level and job.level>0 and job.level~=(k.itemLevel or 0))) then return false end
-        job.key={itemID=k.itemID,itemLevel=k.itemLevel or 0,itemSuffix=0,battlePetSpeciesID=0}
+        if job.target and (job.target~=k.itemID or (k.itemSuffix or 0)~=job.suffix or (job.level and job.level>0 and job.level~=(k.itemLevel or 0))) then return false end
+        job.key={itemID=k.itemID,itemLevel=k.itemLevel or 0,itemSuffix=k.itemSuffix or 0,battlePetSpeciesID=0}
         local name
         if api.C_Item.IsItemDataCachedByID(k.itemID)==true then
             name=api.C_Item.GetItemInfo(k.itemID)
@@ -93,24 +93,23 @@ function N.auction(api,app,ports,update)
     end
     local function capture(h,k,i)
         local r=h.GetItemSearchResultInfo(k,i)
-        if not r or not plain(r.itemKey) or r.itemKey.itemID~=k.itemID or
-            (r.itemKey.itemLevel or 0)~=k.itemLevel or not positive(r.auctionID)
+        if not r or not supported(r.itemKey) or r.itemKey.itemID~=k.itemID or
+            (r.itemKey.itemSuffix or 0)~=k.itemSuffix or (r.itemKey.itemLevel or 0)~=k.itemLevel or not positive(r.auctionID)
             or job.ids[r.auctionID] or not positive(r.quantity) then return false end
         job.ids[r.auctionID]=true
         job.sum=job.sum+r.quantity
         if r.quantity~=1 or r.containsOwnerItem~=false or r.containsAccountItem~=false
             or not positive(r.buyoutAmount) then return true end
         local item,link=api.C_Item,r.itemLink
-        if type(link)~="string" or #link>1024 or item.IsItemDataCachedByID(link)~=true
+        if not G.summary.matches(link,k.itemID,k.itemSuffix) or #link>1024 or item.IsItemDataCachedByID(link)~=true
             or item.GetItemInfoInstant(link)~=k.itemID then return true end
         local row={source=ports.context.ticket,ruleset=ports.context.ruleset,observed=job.time,
-            itemID=k.itemID,level=k.itemLevel,suffix=0,species=0,id=r.auctionID,link=link,
+            itemID=k.itemID,level=k.itemLevel,suffix=k.itemSuffix,species=0,id=r.auctionID,link=link,
             quantity=1,total=r.buyoutAmount,kind="item",complete=true,fresh=true,verified=true,confirmed=true}
-        local key=G.itemKey({key={itemID=k.itemID,level=k.itemLevel,suffix=0,species=0},link=link})
+        local key=G.itemKey({key={itemID=k.itemID,level=k.itemLevel,suffix=k.itemSuffix,species=0},link=link})
         if not ports.facts[key] then
-            local name,exact,_,_,_,_,_,stack,_,_,price,class=item.GetItemInfo(link)
-            if exact~=link or type(name)~="string" or #name==0 or stack~=1 or
-                (class~=2 and class~=4) or not positive(price) then return true end
+            local name,exact,_,level,_,_,_,stack,_,_,price,class=item.GetItemInfo(link)
+            if exact~=link or (k.itemLevel~=0 and level~=k.itemLevel) or type(name)~="string" or #name==0 or not G.summary.supported(stack,class) or not positive(price) then return true end
             ports.facts[key]={identity=key,name=name,price=price,sellable=true,verified=true,
                 fresh=true,complete=true,valueVerified=true}
         end
@@ -137,7 +136,7 @@ function N.auction(api,app,ports,update)
             if job.index<=job.count then return true end
             if job.sum~=job.quantity or not complete(h,k) or not current() then return false end
             job.accepted=#job.rows
-            if job.accepted==0 then return false,"No verified single equipment buyouts. Check cached items and NPC values." end
+            if job.accepted==0 then return false,"No verified single item buyouts. Check cached items and NPC values." end
             if not s:process(job.token,{owner=ports.listings,count=job.accepted,rows=job.rows,complete=true},
                 {clock=clock,seconds=0.002,units=64}) then return false end
             job.rows,job.ids=nil,nil
@@ -173,8 +172,8 @@ function N.auction(api,app,ports,update)
         if not a.enabled or not app.budget or not ready() then return false end
         if a.phase~="confirm" then
             a:stop()
-            job={view=view,generation=session.generation,target=lead and lead.itemID,level=lead and lead.level}
-            a.phase,a.message="armed","Select one equipment search in WoW now. No addon requests."
+            job={view=view,generation=session.generation,target=lead and lead.itemID,suffix=lead and lead.suffix or 0,level=lead and lead.level}
+            a.phase,a.message="armed","Select one item search in WoW now. No addon requests."
             expire(30)
             return true
         end

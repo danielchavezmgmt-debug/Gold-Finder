@@ -40,7 +40,7 @@ function G.interface(app,host)
     function u:navigate(tab)
         if not allowed(D.tabs,tab) and tab~="Settings" then return false end
         if app.browse and tab~="Opportunities" then app.browse:cancel() end
-        if host.review and tab~="Opportunities" then host.review:clear() end
+        if host.review and host.review.job and tab~="Opportunities" then host.review:clear() end
         if host.auction and host.auction.phase and tab~="Opportunities" then host.auction:stop("Item scan closed.") end
         self.tab,self.first,self.dialog,self.error,self.expanded=tab,1,nil,nil,nil
         return true
@@ -78,7 +78,9 @@ function G.interface(app,host)
         if text~=nil and not amount then return false end
         self.plan="funded"
         local ok,why=app:setBudget(amount)
-        if ok and host.review and (host.review.rows or host.review.job) then host.review:start(self) end
+        if ok and host.review and (host.review.rows or host.review.job) then
+            if self.tab=="Opportunities" then host.review:start(self) else host.review:clear() end
+        end
         return ok,why
     end
     function u:setting(key,v)
@@ -94,6 +96,7 @@ function G.interface(app,host)
             return self:filter(key=="category" and v or p.category,key=="sort" and v or p.sort,
                 key=="descending" and v or (key~="descending" and p.descending),self.screenRisk,self.highOnly)
         end
+        if host.review and (key=="minimum" or key=="vendor") then host.review:clear() end
         p[key]=v
         if key=="view" then self.first,self.dialog=1,nil end
         if s.model and (key=="minimum" or key=="maxRisk" or key=="allowLow" or
@@ -102,6 +105,7 @@ function G.interface(app,host)
     end
     function u:reset()
         if s.state=="PROCESSING" then return false end
+        if host.review then host.review:clear() end
         for k,v in pairs(G.config.load()) do p[k]=v end
         clear()
         self.screenRisk,self.highOnly,self.plan=nil,nil,"funded"
@@ -237,7 +241,9 @@ function G.interface(app,host)
             if (self.period>0 and (old.age or self.history.day-math.floor(old.completed/86400))>=self.period) or
                 (self.historyCategory~="all" and (old.finalExit or old.strategy)~=self.historyCategory) then old=nil end
         elseif self.portfolio and self.list~=list then old=nil end
-        if not old or #list==0 then self:select(list[1]) end
+        if self.tab=="Opportunities" and host.review and host.review.rows then
+            if not old or #list==0 then self:select(nil) end
+        elseif not old or #list==0 then self:select(list[1]) end
         self.list=list
         return #list
     end

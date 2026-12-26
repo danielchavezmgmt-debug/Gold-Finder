@@ -33,17 +33,73 @@ function S.quote(s,i)
     local id,level,suffix,pet,a,b=key:match("^b:(%d+):(%d+):(%-?%d+):(%d+):(%d+):(%d+)$")
     if not id then return end
     return {revision=s.at,itemID=tonumber(id),link=key,unit=v[1],supply=v[2],level=tonumber(level),
-        unresolved=not v[3] or v[1]==0 or v[2]==0 or suffix~="0" or pet~="0" or a~="0" or b~="0"}
+        suffix=tonumber(suffix),unresolved=not v[3] or v[1]==0 or v[2]==0,
+        variant=pet~="0" or a~="0" or b~="0"}
+end
+
+-- Only single-unit item classes with positive, directly reported NPC proceeds.
+-- Never infer a commodity price or turn a browse floor into executable depth.
+local classes={[0]=true,[1]=true,[2]=true,[4]=true,[7]=true,[9]=true,[11]=true,[15]=true}
+function S.supported(stack,class)
+    return stack==1 and classes[class]==true
+end
+function S.matches(link,id,suffix)
+    if type(link)~="string" then return false end
+    local key,property=link:match("item:(%d+):[^:|]*:[^:|]*:[^:|]*:[^:|]*:[^:|]*:(%-?%d*):")
+    if not key then return suffix==0 and link=="item:"..id end
+    return tonumber(key)==id and (property=="" and 0 or tonumber(property))==suffix
 end
 function S.vendor(api,q)
-    if q.unresolved then return end
+    if q.unresolved then return nil,"auction" end
+    if q.variant then return nil,"identity" end
     local item=api.C_Item
-    if item.IsItemDataCachedByID(q.itemID)~=true then return end
-    local name,link,_,level,_,_,_,stack,_,_,price,class=item.GetItemInfo(q.itemID)
-    if type(name)~="string" or name=="" or type(link)~="string" or item.GetItemInfoInstant(link)~=q.itemID
-        or (q.level~=0 and q.level~=level) or stack~=1 or (class~=2 and class~=4)
-        or not valid(price) or price==0 then return end
+    if item.IsItemDataCachedByID(q.itemID)~=true then return nil,"uncached" end
+    local target=q.itemID
+    if q.suffix~=0 then
+        local tooltip=api.C_TooltipInfo
+        if not tooltip or not tooltip.GetItemKey then return nil,"identity" end
+        local info=tooltip.GetItemKey(q.itemID,q.level,q.suffix)
+        target=info and info.hyperlink
+        if not S.matches(target,q.itemID,q.suffix) then return nil,"identity" end
+    end
+    local name,link,_,level,_,_,_,stack,_,_,price,class=item.GetItemInfo(target)
+    if type(name)~="string" or name=="" or type(link)~="string" then return nil,"missing" end
+    if item.GetItemInfoInstant(link)~=q.itemID or (q.level~=0 and q.level~=level)
+        or not S.matches(link,q.itemID,q.suffix) or (q.suffix~=0 and link~=target) then return nil,"identity" end
+    if stack~=1 then return nil,"stack" end
+    if not S.supported(stack,class) then return nil,"category" end
+    if not valid(price) then return nil,"price" end
+    if price==0 then return nil,"zero" end
     return {name=name,price=price,link=q.link,itemID=q.itemID,sellable=true,verified=true,fresh=true,complete=true}
+end
+
+-- One metadata request per distinct uncached ID, shared across the login.
+-- Only driven by an active foreground worker. No callbacks or retry timers.
+function S.loader(api)
+    local item=api.C_Item
+    if not item or type(item.RequestLoadItemDataByID)~="function" then return end
+    local asked,total={},0
+    return function(read,count,tick,stats)
+        local batch=0
+        for i=1,count do
+            if total>=512 then break end
+            tick()
+            local q=read(i)
+            stats.prepared=i
+            if q and not q.variant and not q.unresolved and not asked[q.itemID] then
+                local ok,cached=pcall(item.IsItemDataCachedByID,q.itemID)
+                if ok and cached==false then
+                    asked[q.itemID]=true
+                    total,batch=total+1,batch+1
+                    stats.requested=stats.requested+1
+                    pcall(item.RequestLoadItemDataByID,q.itemID)
+                    if batch==4 then batch=0 tick(true) end
+                end
+            end
+        end
+        stats.prepared=count
+        if stats.requested>0 then tick(true) end
+    end
 end
 
 function S.bind(api,app,update)
@@ -79,17 +135,25 @@ function S.bind(api,app,update)
         if j then
             if j.verify then
                 local done=j.finder and (j.n+j.finder.processed) or j.checked
-                local pct=math.min(99,math.floor(100*done/(2*j.n)))
-                return (j.finder and "Processing leads " or "Validating keys ")..pct.."%"..suffix,pct
+                if j.finder then done=done+j.finder.stats.prepared end
+                local pct=math.min(99,math.floor(100*done/((review.prepare and 3 or 2)*j.n)))
+                return "Finding opportunities... "..pct.."%",pct
             end
-            local dots=string.rep(".",1+math.floor((j.now-j.start)*3)%3)
-            return (j.pages==0 and "Starting scan" or "Scanning "..j.n.." keys")..dots..suffix
+            return "Scanning market... "..j.n.." keys",nil,true
         end
+        if review.job then
+            local v=review.job.stats
+            local passes=review.prepare and review.db:latest().kind=="summary" and 2 or 1
+            local pct=math.min(99,math.floor((v.prepared+review.job.processed)*100/(v.total*passes)))
+            return "Finding opportunities... "..pct.."%",pct
+        end
+        if not app.auction.shown then suffix="" end
         if self.last and self.message==self.last.outcome and self.last.outcome then
-            if self.last.complete then return "Complete 100%"..suffix,100 end
-            if suffix~="" then return self.last.outcome:match("^[^/]+")..suffix end
+            if self.last.complete then return "Scan complete - 100%"..suffix,100 end
+            return self.last.outcome..suffix
         end
-        if suffix~="" then return "Market"..suffix end
+        if suffix~="" then return "Scan Market"..suffix end
+        if not app.auction.shown then return "Open the Auction House to scan." end
         if app.auction.shown and not app.auction.phase and not app.passive.active and app.budget and review.db
             and api.C_AuctionHouse and type(api.C_AuctionHouse.IsThrottledMessageSystemReady)=="function" then
             local ok,r=pcall(api.C_AuctionHouse.IsThrottledMessageSystemReady)
@@ -269,6 +333,7 @@ function S.bind(api,app,update)
             local candidate=G.marketStore.open({schema=1,scans={}})
             if not candidate:publishSummary(j.at,j.keys,j.items) then return abort("Invalid candidate.") end
             local source=G.marketStore.source(candidate,app.vendorLookup,api)
+            source.prepare=review.prepare
             j.finder=G.finder.begin(source,app.budget,app.prefs,clock,true)
             if not j.finder then return abort("Cannot validate opportunity input.") end
             return
@@ -284,6 +349,7 @@ function S.bind(api,app,update)
         end
         review:clear()
         review.rows,review.message=rows,result
+        review.stats,j.trace.stats=j.finder.stats,j.finder.stats
         j.trace.complete=true
         finish(j,"Complete / "..result)
         j.view:select(nil)

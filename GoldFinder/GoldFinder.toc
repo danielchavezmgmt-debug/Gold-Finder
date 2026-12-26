@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Gold Finder
-## Version: 0.14.2-dev
+## Version: 0.14.3-dev
 ## Notes: Personal Auction House opportunity analysis for World of Warcraft Forever.
 ## SavedVariables: GoldFinderDB, GoldFinderThrottle
 ## SavedVariablesPerCharacter: GoldFinderInvestments, GoldFinderMarket

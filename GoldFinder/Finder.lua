@@ -16,6 +16,9 @@ function F.begin(source,budget,prefs,clock,manual)
     local ctx={ticket={},ruleset="Forever",now=at}
     gate(ctx)
     local job={processed=0,excluded=0,unresolved=0}
+    local stats={total=count,valued=0,uncached=0,missing=0,identity=0,auction=0,category=0,stack=0,
+        price=0,zero=0,loss=0,minimum=0,budget=0,filtered=0,other=0,qualified=0,requested=0,prepared=0,suffixKeys=0,suffixValued=0}
+    job.stats=stats
     local settings=G.config.load(prefs)
     local thread,deadline,left
     local function tick(force)
@@ -23,6 +26,7 @@ function F.begin(source,budget,prefs,clock,manual)
         if force or left<=0 or clock()>=deadline then coroutine.yield() end
     end
     local function run()
+        if source.prepare then source.prepare(source.read,count,tick,stats) end
         local seen,out={},{}
         for i=1,count do
             tick()
@@ -31,7 +35,7 @@ function F.begin(source,budget,prefs,clock,manual)
                 or type(q.link)~="string" or #q.link>1024 or #q.link==0 or seen[q.link]
                 or not M.valid(q.unit) or (q.unit==0 and not q.unresolved) then return nil,"INVALID_QUOTE" end
             seen[q.link]=true
-            local fact=source.vendor(q.itemID,q.link,q)
+            local fact,reason=source.vendor(q.itemID,q.link,q)
             if fact and fact.itemID==q.itemID and fact.link==q.link then
                 -- A one-unit comparison basis only, never executable depth.
                 local row=G.normalize({kind="snapshot",itemID=q.itemID,link=q.link,quantity=1,
@@ -40,16 +44,29 @@ function F.begin(source,budget,prefs,clock,manual)
                 local key=G.itemKey(row)
                 ports.facts[key]={identity=key,name=fact.name,price=fact.price,sellable=fact.sellable,
                     verified=fact.verified,valueVerified=fact.verified,complete=fact.complete,fresh=fact.fresh}
-                local o=G.vendor.evaluate({row},ports,budget,settings).candidates[1]
+                local result,blocked=G.vendor.evaluate({row},ports,budget,settings)
+                local o=result.candidates[1]
+                local code=result.excluded[1] or blocked
+                reason=o and "qualified" or code=="BUDGET" and "budget" or code=="NO_PROFIT" and "loss"
+                    or code=="BELOW_MINIMUM" and "minimum" or code=="FILTERED" and "filtered" or "other"
+                if reason~="other" then stats.valued=stats.valued+1 end
                 ports.facts[key]=nil
                 if o then
-                    out[#out+1]={itemID=q.itemID,link=q.link,index=i,quantity=1,supply=q.supply,level=q.level,depth=q.depth,name=o.name,cost=o.cost,
+                    out[#out+1]={itemID=q.itemID,link=q.link,index=i,quantity=1,supply=q.supply,level=q.level,suffix=q.suffix,depth=q.depth,name=o.name,cost=o.cost,
                         capital=o.capital,profit=o.profit,roi=o.roi,gross=o.gross,strategy="VENDOR",
                         confirmed=false,actionable=false,requiresConfirmation=true,confidence="CANDIDATE",
                         hypothetical=o.hypothetical}
                     if q.supply then out[#out].quantity=nil end
                 end
-            else job.unresolved=job.unresolved+1 end
+            elseif not stats[reason] then reason="missing" end
+            if q.suffix and q.suffix~=0 then
+                stats.suffixKeys=stats.suffixKeys+1
+                if reason=="qualified" or reason=="budget" or reason=="loss" or reason=="minimum" or reason=="filtered" then
+                    stats.suffixValued=stats.suffixValued+1
+                end
+            end
+            stats[reason]=stats[reason]+1
+            job.unresolved=i-stats.valued
             job.processed,job.excluded=i,i-#out
         end
         G.opportunity.rank(out,settings,{tick=tick})

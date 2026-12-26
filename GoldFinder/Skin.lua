@@ -115,12 +115,12 @@ function S.scroll(api,root,refresh)
             if not updating and current and current~=index then refresh(index-current) end
         end)
     end
-    return function(l,n,start)
+    return function(l,n,start,fullWidth)
         if not n or n<=l.visible or not bar.SetMinMaxValues then bar:Hide() return end
         updating=true
         current=start
         bar:ClearAllPoints()
-        bar:SetPoint("TOPLEFT",l.width-l.rail-22,-198)
+        bar:SetPoint("TOPLEFT",l.width-(fullWidth and 0 or l.rail)-22,-198)
         bar:SetSize(16,l.row*l.visible-40)
         bar:SetMinMaxValues(1,n-l.visible+1)
         bar:SetValue(start)

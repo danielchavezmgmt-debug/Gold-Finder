@@ -138,8 +138,9 @@ function D.source(db,vendor,api)
         return {origin=s.origin,kind="summary",revision=s.at,completed=s.at,complete=s.complete,count=#s.keys,
             current=function() return db:latest()==s end,
             vendor=function(_,_,q)
-                local ok,f=pcall(G.summary.vendor,api,q)
-                if ok then return f end
+                local ok,f,reason=pcall(G.summary.vendor,api,q)
+                if ok then return f,reason end
+                return nil,"missing"
             end,
             read=function(i) return G.summary.quote(s,i) end}
     end
@@ -159,7 +160,7 @@ function D.bind(api,app,update)
     local db=D.open(api.GoldFinderMarket)
     if db and api.GoldFinderMarket==nil then api.GoldFinderMarket=db.raw end
     local scan=G.replication.new(G.replication.native(api),db,api.GoldFinderThrottle,clock)
-    local r={db=db,scan=scan}
+    local r={db=db,scan=scan,prepare=G.summary.loader(api)}
     local worker=api.CreateFrame("Frame")
     function r:evidence(link)
         return D.evidence(db,link,api.GetServerTime())
@@ -197,6 +198,7 @@ function D.bind(api,app,update)
         worker:SetScript("OnUpdate",nil)
         if self.job then self.job:cancel() end
         self.job,self.rows,self.message,self.nextProgress=nil,nil,nil,nil
+        self.failed=nil
     end
     local function timestamp(at)
         if api.date then
@@ -217,16 +219,17 @@ function D.bind(api,app,update)
     end
     function r:start(u)
         self:clear()
-        if app.browse and not app.browse.active then app.browse.message=nil end
+        if app.browse and not app.browse.active and app.browse.last and app.browse.last.complete then app.browse.message=nil end
         if not db or not db:latest() or not app.budget then return end
-        app.auction:stop()
+        if app.auction.phase then app.auction:stop() end
         u:select(nil)
         u.first=1
         local source=D.source(db,app.vendorLookup,api)
-        if source.completed>api.GetServerTime() then self.message="Invalid scan time." return end
+        if source.completed>api.GetServerTime() then self.failed=true self.message="Invalid scan time." return end
         local b=app.budget
+        if source.kind=="summary" then source.prepare=self.prepare end
         self.job=G.finder.begin(source,b,app.prefs,clock,true)
-        if not self.job then self.message="Invalid market history." return end
+        if not self.job then self.failed=true self.message="Invalid market history." return end
         worker:SetScript("OnUpdate",function()
             if u.closed or u.tab~="Opportunities" or b~=app.budget then r:clear() update() return end
             local list=r.job:step()
@@ -238,8 +241,10 @@ function D.bind(api,app,update)
                 return
             end
             local unresolved=r.job.unresolved
+            if list then r.stats=r.job.stats end
             r:clear()
             r.rows=list
+            r.failed=not list
             r.message=list and "Historical only / "..source.count.." variants / "..#list.." leads / scan "..timestamp(source.completed)..
                 " / verify in listing inspection" or "Market review incomplete. Saved data preserved."
             if list and source.kind=="summary" then

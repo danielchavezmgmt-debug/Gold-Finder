@@ -39,8 +39,9 @@ local function create(api,kind,parent,id,click)
         local title=frame:CreateTexture(nil,"ARTWORK")
         if title.SetTexture then
             title:SetTexture("Interface\\DialogFrame\\UI-DialogBox-Header")
-            title:SetPoint("TOP",frame,"TOP",0,12)
-            title:SetSize(320,64)
+            title:SetPoint("TOP",frame,"TOP",0,14)
+            title:SetSize(320,54)
+            frame.gfTitle=title
         end
         if frame.SetBackdrop then
             frame:SetBackdrop({bgFile="Interface\\DialogFrame\\UI-DialogBox-Background",
@@ -125,15 +126,10 @@ local function window(api,app,mini)
         if not app.budget then return "Character funds unavailable. Scanning disabled." end
         local a=app.auction
         if u and u.tab~="Opportunities" then return "" end
-        if app.browse and app.browse.message then
-            if app.browse.last and app.browse.last.complete then return app.review.message or "" end
-            return app.browse.message
-        end
-        if app.review and (app.review.job or app.review.message) then return app.review:status() end
         if a and a.message then return a.message end
+        if app.review.failed then return app.review.message end
         if app.ledgerStatus then return app.ledgerStatus end
-        local last=app.review.db and app.review.db:latest()
-        return last and ("Last observation / "..host.stamp(last.at).." / verify listings before buying.") or ""
+        return ""
     end
     local function dimensions()
         local w,h=screen:GetWidth(),screen:GetHeight()
@@ -168,12 +164,29 @@ local function window(api,app,mini)
         if tabs[id] then
             local select=style=="selected" and api.PanelTemplates_SelectTab or api.PanelTemplates_DeselectTab
             if select then pcall(select,a) end
+            local offset=id=="Opportunities" and -1 or id=="History" and 1 or 0
+            a:ClearAllPoints()
+            a:SetPoint("TOP",root,"TOP",offset*(host.tabWidth+4),-34)
+            -- Tab templates may resize to their individual text on selection.
+            a:SetSize(host.tabWidth,32)
+            if f.ClearAllPoints then
+                f:ClearAllPoints()
+                f:SetPoint("LEFT",a,"LEFT",6,0)
+                f:SetPoint("RIGHT",a,"RIGHT",-6,0)
+            end
+        elseif id=="brand" and root.gfTitle then
+            a:ClearAllPoints()
+            a:SetPoint("CENTER",root.gfTitle,"CENTER",0,0)
         end
         if f.SetFontObject then
-            local small=id:match("^cell") or id:match("^head") or id:match("^summary") or id=="status" or id=="chosen"
+            local small=id:match("^summary") or id=="chosen"
             f:SetFontObject(id=="brand" and "GameFontNormalLarge" or small and "GameFontHighlightSmall" or "GameFontHighlight")
         end
-        f:SetJustifyH((id=="brand" or id:match("Label$")) and "CENTER" or string.upper(a.paint.align))
+        local column=id:match("^head(%d+)$") or id:match("^cell%d+_(%d+)$")
+        local align=(tabs[id] or id=="brand" or id:match("Label$")) and "CENTER" or string.upper(a.paint.align)
+        if column and host.opportunities then align=tonumber(column)>=3 and "RIGHT" or "LEFT" end
+        f:SetJustifyH(align)
+        if f.SetJustifyV then f:SetJustifyV("MIDDLE") end
         local tint=style=="negative" and api.RED_FONT_COLOR or style=="positive" and api.GREEN_FONT_COLOR
             or (style=="selected" or style=="gold" or style=="warning") and api.NORMAL_FONT_COLOR
             or style=="disabled" and api.GRAY_FONT_COLOR or api.HIGHLIGHT_FONT_COLOR
@@ -184,33 +197,69 @@ local function window(api,app,mini)
         a.gfHint=hint==text and formatted or S.format(coins,id,hint,icon)
         a:EnableMouse(a.paint.hover~=nil or id=="minLabel")
     end
-    local meter
+    -- Measure using a common font, independently of the tab template's padding.
+    function host.measureTabs()
+        if not host.measure then host.measure=root:CreateFontString(nil,"OVERLAY","GameFontHighlight") end
+        local m=host.measure
+        local width=166
+        if m.GetUnboundedStringWidth then
+            for _,name in ipairs(G.design.tabs) do
+                m:SetText(name)
+                width=math.max(width,math.ceil(m:GetUnboundedStringWidth())+32)
+            end
+            m:SetText("")
+        end
+        host.tabWidth=math.min(width,300)
+        return host.tabWidth
+    end
+    local meter,pulse
     function host.progress(label,width)
         if not meter then
             meter=api.CreateFrame("StatusBar",nil,label)
             meter:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
             meter:SetMinMaxValues(0,100)
             meter:SetPoint("TOPLEFT",label,"BOTTOMLEFT",0,0)
+            local track=meter:CreateTexture(nil,"BACKGROUND")
+            track:SetAllPoints(meter)
+            track:SetColorTexture(0.25,0.25,0.25,1)
+            pulse=meter:CreateTexture(nil,"OVERLAY")
+            pulse:SetColorTexture(0.95,0.77,0.32,1)
+            meter.pulse=pulse
         end
-        meter:SetSize(width,5)
-        local elapsed=0
+        meter:SetSize(width,7)
+        local elapsed,phase,moving=0,0,false
+        local function position()
+            pulse:ClearAllPoints()
+            pulse:SetPoint("LEFT",meter,"LEFT",(1-math.abs(phase-1))*width*0.8,0)
+        end
         local function paint()
-            local text,percent=app.browse:progress()
+            local text,percent,indeterminate=app.browse:progress()
             label:SetText(text)
+            moving=indeterminate
             meter:SetValue(percent or 0)
+            if moving then pulse:SetSize(width*0.2,7) position() pulse:Show() else pulse:Hide() end
             local left=app.review.scan:remaining()
-            if not app.browse.active and (not left or left==0) then meter:SetScript("OnUpdate",nil) end
+            if not app.browse.active and not app.review.job and (not app.auction.shown or not left or left==0) then
+                meter:SetScript("OnUpdate",nil)
+            end
         end
-        -- Only a visible countdown or active scan needs a display tick.
         meter:SetScript("OnUpdate",function(_,dt)
             elapsed=elapsed+(dt or 0)
-            if elapsed>=(app.browse.active and 0.25 or 1) then elapsed=0 paint() end
+            if moving then phase=(phase+(dt or 0))%2 position() end
+            if elapsed>=((app.browse.active or app.review.job) and 0.2 or 1) then elapsed=0 paint() end
         end)
         paint()
     end
     function host.sync(_,view)
+        host.opportunities=view.tab=="Opportunities"
         if meter then meter:SetScript("OnUpdate",nil) end
-        if app.auction then app.auction:sync(view) end
+        if app.auction then
+            app.auction:sync(view)
+            local review=app.review
+            if not view.closed and view.tab=="Opportunities" and not view.dialog and not app.auction.phase
+                and not app.browse.active and not review.job and not review.rows and not review.failed
+                and app.budget and review.db and review.db:latest() then review:start(view) end
+        end
         dimensions()
         if mini then
             if app.prefs.minimap or not N.driver.slash then mini:Show() else mini:Hide() end
@@ -233,7 +282,7 @@ local function window(api,app,mini)
         -- Resize by scaling the entire preset, keeping the table and rail together.
         for _,direction in ipairs({-1,1}) do
             local button=widget(api,"Button",frame,"UIPanelButtonTemplate")
-            button:SetPoint("BOTTOMRIGHT",direction<0 and -46 or -16,12)
+            button:SetPoint("BOTTOMRIGHT",direction<0 and -46 or -16,20)
             button:SetSize(26,26)
             button:SetText(direction<0 and "-" or "+")
             button:SetScript("OnClick",function()
@@ -304,7 +353,6 @@ function N.install(api,name)
         N.itemTips(api,app)
         driver.lifecycle=N.observeWindow(api,app.session,function(status,shown)
             app.browse:cancel("AH session ended. Previous scan retained.")
-            if app.review.job then app.review:clear() end
             app.passive:boundary(shown)
             app.review.scan:cancel("BOUNDARY")
             app.auction:boundary(shown)
