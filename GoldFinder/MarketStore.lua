@@ -47,11 +47,20 @@ function D.open(raw)
         local s=scans[i]
         if type(s)~="table" or s.origin~="Forever" or s.complete~=true or not pos(s.at)
             or s.at>=prior or not pos(s.count) or s.count>50000 or type(s.keys)~="table"
+            or (s.kind~=nil and (s.kind~="summary" or #s.keys~=s.count))
             or #s.keys>s.count or type(s.items)~="table" then return end
         prior=s.at
     end
     local db={raw=raw}
     function db:latest() return scans[1] end
+    -- No tier conversion. The total supply says nothing about floor depth.
+    function db:publishSummary(at,keys,items)
+        if not pos(at) or not pos(#keys) or #keys>G.summary.limit or scans[1] and at<=scans[1].at then return false end
+        local record={origin="Forever",kind="summary",at=at,count=#keys,keys=keys,items=items,complete=true}
+        for i=4,2,-1 do scans[i]=scans[i-1] end
+        scans[1]=record
+        return true
+    end
     function db:stage(at,n)
         if not pos(at) or not pos(n) or n>50000 or scans[1] and at<=scans[1].at then return end
         local s={origin="Forever",at=at,count=n,keys={},items={},read=0}
@@ -73,6 +82,7 @@ function D.open(raw)
     return db
 end
 local function tiers(s,link)
+    if s.kind=="summary" then return end
     local v=s.items[link]
     if type(v)~="table" or not identity(v[1],link) or #v<3 or #v>129 or #v%2~=1 then return end
     for i in pairs(v) do if not pos(i) or i>#v then return end end
@@ -87,6 +97,13 @@ function D.history(db,link)
     local asks,prices={},{}
     for _,s in ipairs(db.raw.scans) do
         local v=tiers(s,link)
+        if s.kind=="summary" then
+            local a=s.items[link]
+            if type(a)=="table" and pos(a[1]) and pos(a[2]) then
+                asks[#asks+1]={time=s.at,unit=a[1],supply=a[2],method="SUMMARY"}
+                prices[#prices+1]=a[1]
+            end
+        end
         if v then
             asks[#asks+1]={time=s.at,unit=v[2],quantity=v[3],method="ASK"}
             prices[#prices+1]=v[2]
@@ -114,9 +131,18 @@ function D.evidence(db,link,now)
     return G.pricing.periods({method="ASK",latest=721,current=v[2],depth=v[3],
         age=(now-s.at)/3600,uncertain=true,outliers=0,share=1},periods,{now=now/3600},0)
 end
-function D.source(db,vendor)
+function D.source(db,vendor,api)
     local s=db:latest()
     if not s then return end
+    if s.kind=="summary" then
+        return {origin=s.origin,kind="summary",revision=s.at,completed=s.at,complete=s.complete,count=#s.keys,
+            current=function() return db:latest()==s end,
+            vendor=function(_,_,q)
+                local ok,f=pcall(G.summary.vendor,api,q)
+                if ok then return f end
+            end,
+            read=function(i) return G.summary.quote(s,i) end}
+    end
     return {origin=s.origin,kind="full",revision=s.at,completed=s.at,complete=s.complete,count=#s.keys,
         current=function() return db:latest()==s end,vendor=vendor,
         read=function(i)
@@ -185,17 +211,18 @@ function D.bind(api,app,update)
         if self.message then return self.message end
         local left=scan:remaining()
         local last=db:latest()
-        return "Scan Market disabled / ownership unverified / "..(not left and "Cooldown unknown" or
+        return "Summary browse / "..(not left and "Cooldown unknown" or
             left>0 and "Cooldown "..left.."s" or "No local cooldown")..
             (last and " / Last scan "..timestamp(last.at) or " / No completed scans")
     end
     function r:start(u)
         self:clear()
+        if app.browse and not app.browse.active then app.browse.message=nil end
         if not db or not db:latest() or not app.budget then return end
         app.auction:stop()
         u:select(nil)
         u.first=1
-        local source=D.source(db,app.vendorLookup)
+        local source=D.source(db,app.vendorLookup,api)
         if source.completed>api.GetServerTime() then self.message="Invalid scan time." return end
         local b=app.budget
         self.job=G.finder.begin(source,b,app.prefs,clock,true)
@@ -210,10 +237,15 @@ function D.bind(api,app,update)
                 end
                 return
             end
+            local unresolved=r.job.unresolved
             r:clear()
             r.rows=list
             r.message=list and "Historical only / "..source.count.." variants / "..#list.." leads / scan "..timestamp(source.completed)..
                 " / verify in Deep Dive" or "Market review incomplete. Saved data preserved."
+            if list and source.kind=="summary" then
+                r.message=source.count.." shared keys / "..unresolved.." unvalued / "..#list.." leads / "..
+                    timestamp(source.completed).." / verify in Deep Dive"
+            end
             update()
         end)
     end

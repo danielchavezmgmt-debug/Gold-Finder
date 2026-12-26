@@ -39,6 +39,7 @@ function G.interface(app,host)
     end
     function u:navigate(tab)
         if not allowed(D.tabs,tab) and tab~="Settings" then return false end
+        if app.browse and tab~="Opportunities" then app.browse:cancel() end
         if host.review and tab~="Opportunities" then host.review:clear() end
         if host.auction and host.auction.phase and tab~="Opportunities" then host.auction:stop("Item scan closed.") end
         self.tab,self.first,self.dialog,self.error,self.expanded=tab,1,nil,nil,nil
@@ -66,6 +67,7 @@ function G.interface(app,host)
     end
     function u:close()
         self:cancel()
+        if app.browse then app.browse:cancel() end
         if host.review then host.review:clear() end
         self.closed,self.dialog=true,nil
     end

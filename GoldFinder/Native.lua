@@ -98,6 +98,7 @@ local function window(api,app,mini)
         if app.warning then return "Settings could not be loaded. Original saved data preserved." end
         if not app.budget then return "Character funds unavailable. Scanning disabled." end
         local a=app.auction
+        if app.browse and app.browse.message then return app.browse.message end
         if app.review and (app.review.job or app.review.message) then return app.review:status() end
         if a and a.message then return a.message end
         if app.ledgerStatus then return app.ledgerStatus end
@@ -171,6 +172,7 @@ local function window(api,app,mini)
         end)
         frame:SetScript("OnHide",function()
             frame:StopMovingOrSizing()
+            if app.browse then app.browse:cancel() end
             if app.auction then app.auction:stop() app.review:clear() end
         end)
         -- Resize by scaling the entire preset, keeping the table and rail together.
@@ -243,8 +245,13 @@ function N.install(api,name)
         app.review=G.marketStore.bind(api,app,update)
         app.auction=N.auction(api,app,ports,update)
         app.passive=N.passive(api)
+        app.browse=G.summary.bind(api,app,update)
         N.itemTips(api,app)
         driver.lifecycle=N.observeWindow(api,app.session,function(status,shown)
+            local interrupted=app.browse.active
+            app.browse:cancel("AH session ended. Previous scan retained.")
+            if app.review.job then app.review:clear() end
+            if not interrupted then app.browse.message=nil end
             app.passive:boundary(shown)
             app.review.scan:cancel("BOUNDARY")
             app.auction:boundary(shown)
@@ -326,6 +333,8 @@ function N.install(api,name)
                 N.balance(api,app)
                 update()
             elseif signal=="PLAYER_LOGOUT" then
+                app.browse:cancel()
+                app.review:clear()
                 app.passive:boundary(false)
                 app.auction:stop()
                 driver:SetScript("OnUpdate",nil)
