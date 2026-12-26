@@ -62,7 +62,7 @@ local function details(u,o,group,line)
     end
     if o.lootConfidence then line("Loot "..o.lootConfidence.." · "..risk(o).." risk","warning") end
     if o.hypothetical then line("Shortfall  "..money(o.additional),"warning") end
-    line(u.host.samples and "Synthetic item / Example prices" or o.confirmed and "Verified fixture · Recheck availability" or "Confirm listing and quantity","warning")
+    line(u.host.samples and "Synthetic item / Example prices" or u.host.auction and "Snapshot / Recheck buyout and NPC price" or o.confirmed and "Verified fixture · Recheck availability" or "Confirm listing and quantity","warning")
     if o.strategy=="VENDOR" then line("Fixed NPC proceeds  "..money(o.gross))
     elseif o.strategy=="MARKET" then
         line("Estimated resale  "..money(o.gross))
@@ -275,7 +275,7 @@ function G.panel(create,parent,app,host)
         local d=u.dialog
         if d.action then return activity(l,d) end
         local x,y=math.floor(l.width/2)-230,148
-        put("dialog",u.book and "Record a manual purchase · Offline ledger" or "Record a manual purchase · Synthetic only",x,y,460,36,"gold")
+        put("dialog",d.receipt and "Confirm only after buying this item manually" or u.book and "Record a manual purchase · Offline ledger" or "Record a manual purchase · Synthetic only",x,y,460,36,"gold")
         put("identity",d.name,x,y+40,460,32,"raised")
         for i,k in ipairs({"quantity","unit","cost"}) do
             put("label"..k,({"Quantity purchased","Actual unit price","Total cost"})[i],x,y+40+i*40,245,30)
@@ -356,8 +356,20 @@ function G.panel(create,parent,app,host)
             if u.tab=="Opportunities" then
                 local busy=u.token or s.localToken or u.thread
                 local can=host.demo and app.session.state=="OPEN"
+                local a=host.auction
+                if a and a.enabled and a.shown and b then
+                    local cancel=a.phase=="working" or a.phase=="armed"
+                    if a.phase=="confirm" then
+                        put("abort","Cancel",w-280,57,97,33,"raised",function() a:stop("Cancelled.") end)
+                    end
+                    put("scan",cancel and "Cancel" or a.phase=="confirm" and a.label or "Arm item scan",
+                        w-170,57,154,33,"gold",function()
+                            if cancel then a:stop("Cancelled.") else a:click(u) end
+                        end)
+                else
                 put("scan",busy and "Cancel" or (can and "Scan demo" or "Live scan disabled"),w-170,57,154,33,
                     (busy or can) and "gold" or "disabled",busy and function() u:cancel() end or can and function() u:scan() end)
+                end
                 put("view",p.view=="combined" and "Combined" or "Individual",16,104,122,32,"raised",
                     function() setting("view",p.view=="combined" and "individual" or "combined") end)
                 if p.view=="combined" then
@@ -394,7 +406,7 @@ function G.panel(create,parent,app,host)
                     put("record","Record purchase",w-160,h-86,146,32,enabled and "gold" or "disabled",enabled and function() u:record() end)
                 elseif not u.portfolio then
                     if host.mode and not app.preview then
-                        line("Manual scanning disabled","muted")
+                        line(host.auction and host.auction.enabled and "One equipment search only" or "Manual scanning disabled","muted")
                         line("No auction requests sent.")
                     else line(n>0 and "Details unavailable · Verify data" or u:status(),"muted") end
                 end
@@ -498,7 +510,7 @@ function G.panel(create,parent,app,host)
                 end
                 left=left+width
             end
-            if n==0 then put("empty",u.tab=="History" and "No completed investments" or u.tab=="Investments" and "No active investments" or host.mode and not app.preview and "No live results. Type /goldfinder demo for isolated examples." or "No matching rows",28,220,x-60,34,"muted") end
+            if n==0 then put("empty",u.tab=="History" and "No completed investments" or u.tab=="Investments" and "No active investments" or host.auction and s.model and "No matches. Check budget, vendor filter and minimum profit." or host.mode and not app.preview and "No live results. Type /goldfinder demo for isolated examples." or "No matching rows",28,220,x-60,34,"muted") end
             put("back",host.mode and "<" or "↑",16,h-78,35,28,"raised",function() u:page(-l.visible) end)
             put("next",host.mode and ">" or "↓",56,h-78,35,28,"raised",function() u:page(l.visible) end)
             put("count",(n==0 and 0 or u.first).." – "..math.min(n,u.first+l.visible-1).." of "..n,100,h-78,185,28,"muted")

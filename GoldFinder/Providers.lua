@@ -3,7 +3,7 @@ local P = { contracts = { listings = "request", metadata = "item", vendor = "sel
     gold = "balance", market = "price", history = "observations", disenchant = "outcomes" } }
 G.providers = P
 
--- Only test-created ports can pass this gate. No runtime adapter or settings override.
+-- Only internally registered ports can pass this gate.
 local ports = setmetatable({}, { __mode = "k" })
 function P.synthetic(kind, fixture)
     if not P.contracts[kind] then return nil end
@@ -25,4 +25,28 @@ function P.block(port, kind)
     if port.authorized ~= true then return "UNAUTHORIZED" end
     if port.capable ~= true then return "UNVERIFIED" end
     if port.ready ~= true then return "NOT_READY" end
+end
+
+-- One local read ticket. No dispatch or cache population from this interface.
+function P.snapshot(out)
+    local function bind(kind,fn)
+        local p=out[kind]
+        ports[p]=kind
+        p[P.contracts[kind]]=fn
+    end
+    bind("listings",function(p,token)
+        if not p.armed or P.block(p,"listings") then return false end
+        p.armed=nil
+        return token~=nil
+    end)
+    bind("metadata",function(_,key) return out.facts[key] end)
+    bind("vendor",function(_,key) return out.facts[key] and out.facts[key].price end)
+    return function(context)
+        out.context,out.facts=context,{}
+        out.listings.armed=context~=nil
+        for _,kind in ipairs({"metadata","vendor","listings"}) do
+            local p=out[kind]
+            p.authorized,p.capable,p.ready=context~=nil,context~=nil,context~=nil
+        end
+    end
 end

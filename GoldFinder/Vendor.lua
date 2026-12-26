@@ -56,7 +56,7 @@ local function prefix(row, limit, value)
 end
 
 local function evaluate(row, index, budget, minimum, ports, cache, work)
-    if type(row) ~= "table" or row.source ~= "synthetic" then return nil,"SOURCE" end
+    if type(row) ~= "table" or (row.source ~= "synthetic" and not (ports.context and ports.context.ticket and row.source==ports.context.ticket)) then return nil,"SOURCE" end
     if row.bidOnly ~= false then return nil,"BID_ONLY" end
     if row.complete ~= true or row.fresh ~= true or not M.valid(row.observed) then
         return nil,"STALE_OR_INCOMPLETE"

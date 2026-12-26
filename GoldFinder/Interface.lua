@@ -24,7 +24,9 @@ function G.interface(app,host)
     s.releaseView=function()
         if s.model then u.stale=true end
         u.portfolio=nil
+        local keep=u.dialog and (u.dialog.receipt or u.dialog.action) and u.dialog
         clear()
+        u.dialog=keep or nil
         u.token=nil
     end
     function u:layout()
@@ -37,6 +39,7 @@ function G.interface(app,host)
     end
     function u:navigate(tab)
         if not allowed(D.tabs,tab) and tab~="Settings" then return false end
+        if host.auction and host.auction.phase and tab~="Opportunities" then host.auction:stop("Item scan closed.") end
         self.tab,self.first,self.dialog,self.error,self.expanded=tab,1,nil,nil,nil
         return true
     end
@@ -250,11 +253,26 @@ function G.interface(app,host)
         return true
     end
     function u:record()
+        if host.auction and not host.auction:usable() then
+            host.auction:stop("Stale search. Check the Auction House again.")
+            return false
+        end
         if self.tab~="Opportunities" or not s.model or self.thread or (not self.book and not host.examples) then return false end
         local o=self:detail()
         if not o then return false end
         self.dialog={name=o.name or "Unverified item",quantity=o.quantity,cost=o.cost,
             unit=o.cost%o.quantity==0 and o.cost/o.quantity or nil,strategy=o.strategy,token=s.published,choice=self.selected[self:key()]}
+        if host.auction then
+            local save,why=self.book:receipt(s,self.dialog.choice)
+            if not save then
+                self.dialog=nil
+                self.error=why=="DUPLICATE" and "Already recorded." or "Cannot verify this listing."
+                return false
+            end
+            self.dialog.receipt=save
+            self.dialog.choice,self.dialog.token=nil,nil
+            host.auction:stop("Manual record only. Check the purchased item and actual cost.")
+        end
         return true
     end
     function u:confirm(q,unit,total,strategy)
@@ -262,12 +280,15 @@ function G.interface(app,host)
         local n,c=positive(q),positive(total)
         local price=positive(unit)
         if self.book and unit~="" and price and n and total=="" then c=M.multiply(price,n) end
-        if not d or not s.model or d.token~=s.published or d.choice~=self.selected[self:key()] or not self:detail() or self.closed
+        if not d or self.closed or (not d.receipt and
+            (not s.model or d.token~=s.published or d.choice~=self.selected[self:key()] or not self:detail()))
             or not n or not c or not allowed(D.categories,strategy) or strategy=="all"
             or (unit~="" and (not price or M.multiply(n,price)~=c))
             or c<n then return false end
         if self.book then
-            local r,why=self.book:purchase(s,d.choice,app.now(),n,c,strategy)
+            local r,why
+            if d.receipt then r,why=d.receipt(app.now(),n,c,strategy)
+            else r,why=self.book:purchase(s,d.choice,app.now(),n,c,strategy) end
             if not r then
                 self.error=why=="DUPLICATE" and "Already recorded. Correct the existing purchase." or
                     (why=="LIMIT" and "Ledger limit reached. Keep your snapshot." or "Verify listing identity and purchase amounts.")

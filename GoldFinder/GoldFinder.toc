@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Gold Finder
-## Version: 0.10.0-dev
+## Version: 0.11.0-dev
 ## Notes: Personal Auction House opportunity analysis for World of Warcraft Forever.
 ## SavedVariables: GoldFinderDB
 ## SavedVariablesPerCharacter: GoldFinderInvestments
@@ -41,6 +41,7 @@ Panel.lua
 Window.lua
 Core.lua
 Foundation.lua
+Auction.lua
 Skin.lua
 Native.lua
 Bootstrap.xml

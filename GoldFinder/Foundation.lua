@@ -179,7 +179,7 @@ function N.observeWindow(api,session,notify)
     frame:SetScript("OnEvent",function(_,name)
         b:event(name)
         if notify then notify(b.shown and "Auction House shown" or
-            (session.state=="CLOSED" and "Auction House closed" or "Auction House unavailable")) end
+            (session.state=="CLOSED" and "Auction House closed" or "Auction House unavailable"),b.shown) end
     end)
     return frame
 end

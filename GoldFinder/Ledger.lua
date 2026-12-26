@@ -304,7 +304,7 @@ function methods:post(id,revision,e)
 end
 
 -- Only a selected, published recommendation can supply identity and projection.
-function methods:purchase(scan,choice,at,quantity,cost,strategy)
+local function prepare(self,scan,choice,live)
     if self.owner and self.owner~=scan then return nil,"SCOPE" end
     local model=scan.model
     if not model or not model:available() or not choice then return nil,"STALE" end
@@ -326,14 +326,32 @@ function methods:purchase(scan,choice,at,quantity,cost,strategy)
     if self.seen[row.id] then return nil,"DUPLICATE" end
     local k=row.key
     local numerator=o.projection and o.projection.profitNumerator
-    local a={id=#self.raw+1,listing=row.id,itemID=k.itemID,name=o.name or "Unknown item",
-        variant={level=k.level,suffix=k.suffix,species=k.species},at=at,quantity=quantity,cost=cost,
-        whole=o.whole or (numerator and math.floor(numerator/10000)) or o.profit,
-        fraction=o.fraction or (numerator and numerator%10000) or 0,
-        recommended=o.strategy,strategy=strategy,source="Manually confirmed",events={}}
-    local ok,r=pcall(function() return commit(self,a,validateRecord(a,a.id)) end)
-    if ok then return r end
-    return nil,"INVALID"
+    if live and (type(row.source)~="table" or o.strategy~="VENDOR" or row.quantity~=1) then return nil,"SCOPE" end
+    -- Copy only the selected recommendation. Never retain a cache, link or
+    -- actionable result past invalidation. Confirmation is an independent attestation.
+    local listing,itemID,name,exit=row.id,k.itemID,o.name or "Unknown item",o.strategy
+    local variant={level=k.level,suffix=k.suffix,species=k.species}
+    local whole=o.whole or (numerator and math.floor(numerator/10000)) or o.profit
+    local fraction=o.fraction or (numerator and numerator%10000) or 0
+    return function(at,quantity,cost,strategy)
+        if live and quantity~=1 then return nil,"QUANTITY" end
+        if #self.raw>=L.limit then return nil,"LIMIT" end
+        if self.seen[listing] then return nil,"DUPLICATE" end
+        local a={id=#self.raw+1,listing=listing,itemID=itemID,name=name,variant=variant,
+            at=at,quantity=quantity,cost=cost,whole=whole,fraction=fraction,
+            recommended=exit,strategy=strategy,source="Manually confirmed",events={}}
+        local ok,r=pcall(function() return commit(self,a,validateRecord(a,a.id)) end)
+        if ok then return r end
+        return nil,"INVALID"
+    end
+end
+function methods:receipt(scan,choice)
+    return prepare(self,scan,choice,true)
+end
+function methods:purchase(scan,choice,at,quantity,cost,strategy)
+    local save,why=prepare(self,scan,choice,false)
+    if not save then return nil,why end
+    return save(at,quantity,cost,strategy)
 end
 L.methods=methods
 

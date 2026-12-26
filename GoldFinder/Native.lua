@@ -11,6 +11,10 @@ end
 local function create(api,kind,parent,id,click)
     if kind=="Frame" then
         local frame=widget(api,kind,parent,"BackdropTemplate")
+        local base=frame:CreateTexture(nil,"BACKGROUND",nil,-8)
+        base:SetAllPoints(frame)
+        base:SetColorTexture(0.045,0.045,0.045,1)
+        frame.gfBase=base
         if frame.SetBackdrop then
             frame:SetBackdrop({bgFile="Interface\\DialogFrame\\UI-DialogBox-Background",
                 edgeFile="Interface\\DialogFrame\\UI-DialogBox-Border",tile=true,
@@ -63,14 +67,18 @@ local function window(api,app,mini)
     local screen=api.UIParent
     local host={examples=app.preview,samples=app.preview and N.samples(),
         mode=app.preview and "SYNTHETIC DEMO" or "CHARACTER"}
+    host.auction,host.clock=app.auction,api.GetTimePreciseSec or api.GetTime
     local root,refresh,u
     local coins=S.currency(api)
     function host.status()
         if app.preview then return "Synthetic examples only. Use /goldfinder to return to your character." end
         if app.warning then return "Settings could not be loaded. Original saved data preserved." end
         if not app.budget then return "Character funds unavailable. Scanning disabled." end
+        local a=app.auction
+        if a and a.message then return a.message end
         if app.ledgerStatus then return app.ledgerStatus end
-        return (app.ahStatus or "Auction House status unavailable").." / Scanning disabled / Examples: /goldfinder demo"
+        if a and a.shown and a.enabled then return "Arm, select equipment in WoW, then confirm its item ID. Local results only." end
+        return (app.ahStatus or "Auction House status unavailable").." / Item scan unavailable / Examples: /goldfinder demo"
     end
     local function dimensions()
         local w,h=screen:GetWidth(),screen:GetHeight()
@@ -117,7 +125,8 @@ local function window(api,app,mini)
         a.gfHint=hint==text and formatted or S.format(coins,id,hint,icon)
         a:EnableMouse(a.paint.hover~=nil)
     end
-    function host.sync()
+    function host.sync(_,view)
+        if app.auction then app.auction:sync(view) end
         dimensions()
         if mini then
             if app.prefs.minimap or not N.driver.slash then mini:Show() else mini:Hide() end
@@ -132,7 +141,10 @@ local function window(api,app,mini)
             frame:StopMovingOrSizing()
             move(frame:GetLeft(),host.height-frame:GetTop())
         end)
-        frame:SetScript("OnHide",function() frame:StopMovingOrSizing() end)
+        frame:SetScript("OnHide",function()
+            frame:StopMovingOrSizing()
+            if app.auction then app.auction:stop() end
+        end)
         -- Resize by scaling the entire preset, keeping the table and rail together.
         for _,direction in ipairs({-1,1}) do
             local button=widget(api,"Button",frame,"UIPanelButtonTemplate")
@@ -184,7 +196,8 @@ function N.install(api,name)
         if event~="ADDON_LOADED" or loaded~=name or driver.app then return end
         driver:UnregisterEvent("ADDON_LOADED")
         local saved=api.GoldFinderDB
-        local app=G.new(saved,N.ports())
+        local ports=N.ports()
+        local app=G.new(saved,ports)
         driver.app=app
         local windows,mini={},nil
         local function update()
@@ -198,10 +211,13 @@ function N.install(api,name)
             end
             w.refresh()
         end
-        driver.lifecycle=N.observeWindow(api,app.session,function(status)
+        app.auction=N.auction(api,app,ports,update)
+        driver.lifecycle=N.observeWindow(api,app.session,function(status,shown)
+            app.auction:boundary(shown)
             app.ahStatus=status
             update()
         end)
+        if driver.lifecycle then app.auction:enable() end
         local function toggle(message)
             local demo=type(message)=="string" and message:lower():match("^%s*demo%s*$")~=nil
             local key=demo and "examples" or "character"
@@ -271,9 +287,11 @@ function N.install(api,name)
         driver:SetScript("OnEvent",function(_,signal)
             if signal=="PLAYER_LOGIN" then login()
             elseif signal=="PLAYER_MONEY" and logged then
+                if app.auction.phase then app.auction:stop("Balance changed. Recheck listings.") end
                 N.balance(api,app)
                 update()
             elseif signal=="PLAYER_LOGOUT" then
+                app.auction:stop()
                 driver:SetScript("OnUpdate",nil)
                 if not app.warning and api.GoldFinderDB==saved then
                     local clean,why=G.config.load(app.prefs)

@@ -70,7 +70,7 @@ function G.pipeline(job,response,rows,ports,budget,prefs,options,valid)
             if n~=response.count then return nil,"INCOMPLETE" end
             for i=1,n do
                 tick()
-                local r,why=G.normalize(response.rows[i])
+                local r,why=G.normalize(response.rows[i],ports.context)
                 if not r or not r.complete or not r.fresh then return nil,why or "INCOMPLETE_OR_STALE" end
                 if r.id then
                     if seen[r.id] then return nil,"DUPLICATE_ID" end

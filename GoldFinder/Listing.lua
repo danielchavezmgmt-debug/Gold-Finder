@@ -6,9 +6,9 @@ local multiply = G.money.multiply
 local flags={"complete", "fresh", "verified", "confirmed", "bidOnly"}
 local amounts={"unit", "total", "rawPrice"}
 local variants={"level", "suffix", "species"}
-function G.normalize(r)
+function G.normalize(r,ctx)
     if type(r) ~= "table" or not positive(r.itemID) or not positive(r.quantity)
-        or not valid(r.observed) or r.source ~= "synthetic"
+        or not valid(r.observed) or (r.source ~= "synthetic" and not (ctx and ctx.ticket and r.source==ctx.ticket))
         or (r.kind ~= "item" and r.kind ~= "commodity" and r.kind ~= "snapshot")
         or (r.link ~= nil and type(r.link) ~= "string")
         or (r.id ~= nil and not positive(r.id))
@@ -101,7 +101,7 @@ end
 
 
 function G.validatePurchase(row,ctx)
-    if type(row)~="table" or row.source~="synthetic" or row.ruleset~=ctx.ruleset
+    if type(row)~="table" or (row.source~="synthetic" and not (ctx.ticket and row.source==ctx.ticket)) or row.ruleset~=ctx.ruleset
         or row.fresh~=true or row.complete~=true or not valid(row.observed)
         or row.observed>ctx.now or ctx.now-row.observed>2 then return "STALE_OR_SCOPE" end
     if row.bidOnly~=false or row.verified~=true or not positive(row.total)
