@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Gold Finder
-## Version: 0.9.0-dev
+## Version: 0.9.1-dev
 ## Notes: Personal Auction House opportunity analysis for World of Warcraft Forever.
 ## X-GoldFinder-Mode: Synthetic visual shell
 
@@ -40,5 +40,6 @@ Panel.lua
 Window.lua
 Core.lua
 Foundation.lua
+Skin.lua
 Native.lua
 Bootstrap.xml

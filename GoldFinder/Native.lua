@@ -1,5 +1,5 @@
 local _,G=...
-local N=G.foundation
+local N,S=G.foundation,G.skin
 local function rgb(hex)
     return tonumber(hex:sub(2,3),16)/255,tonumber(hex:sub(4,5),16)/255,tonumber(hex:sub(6,7),16)/255
 end
@@ -37,7 +37,7 @@ local function create(api,kind,parent)
         end)
     elseif kind=="EditBox" then
         a:SetAutoFocus(false)
-        a:SetFontObject("GameFontHighlight")
+        a:SetFontObject("GameFontHighlightSmall")
         a:SetJustifyH("CENTER")
         a:SetScript("OnEscapePressed",function(self) self:ClearFocus() end)
         a:SetScript("OnEnterPressed",function(self) self:ClearFocus() end)
@@ -47,7 +47,7 @@ end
 function N.paint(a)
     local c=G.design.colors
     local p=a.paint
-    a.gfBackground:SetColorTexture(rgb(p and p.background or c.base))
+    if not a.gfDecor then a.gfBackground:SetColorTexture(rgb(p and p.background or c.base)) end
     if not p then return end
     local f=a.gfLabel or a
     f:SetTextColor(rgb(p.color or c.text))
@@ -55,6 +55,7 @@ function N.paint(a)
         local font=f:GetFont()
         if font then f:SetFont(font,p.size) end
         f:SetJustifyH(string.upper(p.align))
+        S.fit(a)
     end
 end
 
@@ -62,6 +63,7 @@ local function window(api,app,mini)
     local screen=api.UIParent
     local host={examples=true,samples=N.samples()}
     local root,tip,refresh,u
+    local coins=S.currency(api)
     local function dimensions()
         local w,h=screen:GetWidth(),screen:GetHeight()
         local l=(app.prefs.compact or w<1400 or h<850) and G.design.compact or G.design.desktop
@@ -74,6 +76,7 @@ local function window(api,app,mini)
         local a=create(api,kind,parent)
         if kind=="Frame" then
             root=a
+            host.scroll=S.scroll(api,root,function(delta) refresh(delta) end)
             root:SetFrameStrata("DIALOG")
             root:SetClampedToScreen(true)
             root:SetMovable(true)
@@ -88,14 +91,25 @@ local function window(api,app,mini)
         end
         return a
     end
-    function host.paint(a,style,hint)
+    function host.paint(a,style,hint,design,id,text,icon)
+        if not id then
+            N.paint(a)
+            S.frame(a,host.view,host.preset)
+            return
+        end
+        S.button(a,id,style)
+        if a.gfLabel then
+            a:SetText(S.format(coins,id,text,icon))
+            hint=hint==text and a:GetText() or S.format(coins,id,hint,icon)
+        end
         N.paint(a)
         if a.gfLabel then
             a.gfTip,a.gfHint=tip,hint
             a:EnableMouse(a.paint.hover~=nil)
         end
     end
-    function host.sync(p)
+    function host.sync(p,view)
+        host.view=view
         dimensions()
         tip:Hide()
         if mini then if p.minimap or not N.driver.slash then mini:Show() else mini:Hide() end end
@@ -153,6 +167,7 @@ function N.install(api,name,storage)
         local app=G.new(storage and storage.GoldFinderDB,N.ports())
         driver.app=app
         app.preview=true
+        driver.lifecycle=N.observeWindow(api,app.session)
         app.budget=G.config.budget(1250000)
         -- Save only validated preferences. Leave rejected data untouched.
         local writable=storage and not app.warning
@@ -167,13 +182,11 @@ function N.install(api,name,storage)
         driver.slash=registerSlash(api,toggle)
         if api.Minimap then
             mini=api.CreateFrame("Button",nil,api.UIParent)
-            mini:SetPoint("CENTER",api.Minimap,"BOTTOMLEFT",18,18)
-            mini:SetSize(30,30)
             mini:SetFrameStrata("MEDIUM")
-            texture(mini,"BACKGROUND"):SetColorTexture(rgb(G.design.colors.surface))
-            local text=label(mini)
-            text:SetText("GF")
-            text:SetTextColor(rgb(G.design.colors.gold))
+            if mini.SetScale and api.Minimap.GetEffectiveScale then
+                mini:SetScale(api.Minimap:GetEffectiveScale()/api.UIParent:GetEffectiveScale())
+            end
+            S.minimap(api,mini,app.prefs)
             mini:SetScript("OnClick",toggle)
             driver.mini=mini
             if not app.prefs.minimap and driver.slash then mini:Hide() end

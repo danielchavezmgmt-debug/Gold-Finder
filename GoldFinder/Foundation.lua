@@ -16,7 +16,7 @@ function N.ports()
 end
 
 -- An opening signal alone does not establish an active replacement UI.
--- The registration adapter remains detached until event coverage is cleared.
+-- The full throttle adapter remains detached. See observeWindow below.
 local events={"AUCTION_HOUSE_SHOW","AUCTION_HOUSE_CLOSED","AUCTION_HOUSE_DISABLED",
     "AUCTION_HOUSE_THROTTLED_MESSAGE_SENT","AUCTION_HOUSE_THROTTLED_MESSAGE_QUEUED",
     "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED","AUCTION_HOUSE_THROTTLED_SYSTEM_READY"}
@@ -107,15 +107,17 @@ function N.samples()
         r.explanation="Example drops at illustrative prices"
         r.projection={loss=5000,minimum=-1000,outcomes={outcome(low),outcome(high)}}
     end
+    local savedPlan
     return function(u)
         local p,b=u.app.prefs,u.app.budget
-        local out,groups={},{}
+        local out,groups,mask={},{},0
         for i,r in ipairs(rows) do
             if p[string.lower(r.strategy)] and r.profit>=p.minimum and r.capital<=b.limit and
                 r.riskOrder<=p.maxRisk then
                 r.hypothetical,r.additional=r.capital>b.available,math.max(0,r.capital-b.available)
                 if p.view=="combined" then
-                    r.id,r.whole,r.fraction,r.risk,r.locks=i,r.profit,0,r.riskOrder,{}
+                    r.id,r.whole,r.fraction,r.risk,r.locks=i,r.profit,0,r.riskOrder,r.locks or {}
+                    mask=mask+2^i
                     groups[#groups+1]={r}
                 elseif (p.category=="all" or p.category==r.strategy) and
                     (not u.screenRisk or r.riskOrder<=u.screenRisk) and (not u.highOnly or r.riskOrder==0) then
@@ -126,6 +128,11 @@ function N.samples()
         if p.view=="combined" then
             local ext=u.plan=="extended" and b.limit>b.available
             local cap=ext and b.limit or b.funded
+            if savedPlan and savedPlan.mask==mask and savedPlan.budget==b and savedPlan.ext==ext then
+                u.portfolio=savedPlan.plan
+                u.list=u.portfolio.picks
+                return u.list
+            end
             local plan=G.optimize(groups,cap,false)
             plan.mode,plan.count,plan.profit=ext and "extended" or "funded",#plan.picks,plan.whole
             plan.remaining,plan.goldLeft=cap-plan.capital,math.max(0,b.available-plan.capital)
@@ -137,6 +144,7 @@ function N.samples()
                 paid=paid+r.cost
             end
             if paid>0 then plan.roi=100*plan.profit/paid end
+            savedPlan={mask=mask,budget=b,ext=ext,plan=plan}
             u.portfolio=plan
             out=plan.picks
         else G.opportunity.rank(out,p) end
@@ -146,4 +154,56 @@ function N.samples()
         u.list=out
         return out
     end
+end
+
+-- These three UI signals only revoke work. No event payload, throttle signal
+-- or visibility transition is evidence of permission to begin a request.
+function N.observeWindow(api,session)
+    local valid=api.C_EventUtils and api.C_EventUtils.IsEventValid
+    if type(valid)~="function" then return nil,"UNVERIFIED" end
+    local names={"AUCTION_HOUSE_CLOSED","AUCTION_HOUSE_DISABLED","AUCTION_HOUSE_SHOW"}
+    for _,name in ipairs(names) do
+        local ok,known=pcall(valid,name)
+        if not ok or known~=true then return nil,"UNVERIFIED" end
+    end
+    local frame=api.CreateFrame("Frame")
+    local b=N.boundary(session)
+    for i,name in ipairs(names) do
+        local ok,result=pcall(frame.RegisterEvent,frame,name)
+        if not ok or result==false then
+            for j=1,i do pcall(frame.UnregisterEvent,frame,names[j]) end
+            b:invalidate()
+            return nil,"UNAVAILABLE"
+        end
+    end
+    frame:SetScript("OnEvent",function(_,name) b:event(name) end)
+    return frame
+end
+
+-- Offline integration seam. No live providers, character identifiers or
+-- SavedVariables globals are supplied by the visual bootstrap.
+function N.accounts(app,storage,slot,clock,utc,balance)
+    if app.preview or app.ledger or type(storage)~="table" or type(balance)~="function"
+        or type(slot)~="string" or #slot==0 then return nil,"CONTEXT" end
+    local ok,copper=pcall(balance)
+    if not ok or not G.money.valid(copper) then return nil,"BALANCE_UNAVAILABLE" end
+    local source=storage.GoldFinderInvestments
+    local loader,why=N.character(app,slot,source,clock,utc)
+    if not loader then return nil,why end
+    local account={}
+    function account:step()
+        if storage.GoldFinderInvestments~=source then loader:cancel() return nil,"STALE" end
+        local result,reason=loader:step()
+        if result then app.budget,app.budgetError=G.config.budget(copper) end
+        return result,reason
+    end
+    function account:cancel() loader:cancel() end
+    function account:save(currentSlot)
+        if storage.GoldFinderInvestments~=source then return nil,"STALE" end
+        local snapshot,reason=loader:snapshot(currentSlot)
+        if not snapshot then return nil,reason end
+        storage.GoldFinderInvestments,source=snapshot,snapshot
+        return true
+    end
+    return account
 end

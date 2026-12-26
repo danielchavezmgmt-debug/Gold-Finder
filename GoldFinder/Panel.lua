@@ -35,8 +35,11 @@ local function details(u,o,group,line)
         line(p.mode=="extended" and "Hypothetical only" or "Funded plan","gold")
         line(({EXACT_OPTIMAL="Exact optimum",FEASIBLE_APPROXIMATION="Approximate allocation"})[p.status] or "No eligible purchases")
         line(p.count.." purchases  ·  "..money(p.capital).." allocated")
-        line("Gold left  "..money(p.goldLeft).."   Extra  "..money(p.additional))
-        line("Budget remaining  "..money(p.remaining))
+        if u.host.samples then
+            line("Gold left  "..money(p.goldLeft))
+            line("Additional funds  "..money(p.additional))
+        else line("Gold left  "..money(p.goldLeft).."   Extra  "..money(p.additional)) end
+        line("Remaining  "..money(p.remaining))
         for _,k in ipairs({"VENDOR","MARKET","DISENCHANT"}) do
             line(({VENDOR="Fixed vendor",MARKET="Conditional market",DISENCHANT="Expected materials"})[k].."  "..money(p.subtotal[k]))
         end
@@ -59,11 +62,11 @@ local function details(u,o,group,line)
     end
     if o.lootConfidence then line("Loot "..o.lootConfidence.." · "..risk(o).." risk","warning") end
     if o.hypothetical then line("Shortfall  "..money(o.additional),"warning") end
-    line(o.confirmed and "Verified fixture · Recheck availability" or "Confirm listing and quantity","warning")
+    line(u.host.samples and "Synthetic item / Example prices" or o.confirmed and "Verified fixture · Recheck availability" or "Confirm listing and quantity","warning")
     if o.strategy=="VENDOR" then line("Fixed NPC proceeds  "..money(o.gross))
     elseif o.strategy=="MARKET" then
         line("Estimated resale  "..money(o.gross))
-        line("Selling fees  "..money(o.fees).." · Sale uncertain")
+        line("Fees  "..money(o.fees).." / Sale uncertain")
     else
         line("Expected materials  "..money(o.gross))
         line("If sold · Loss "..pct(o.projection.loss/100).."  Low "..money(o.projection.minimum))
@@ -105,7 +108,7 @@ function G.panel(create,parent,app,host)
     local refresh
     -- Allocate the longest detail rail once, including the combined plan.
     for i=0,16 do widgets["line"..(150+i*22)]=create("Button",nil,root) end
-    local function put(id,text,x,y,w,h,style,click,tip,edit)
+    local function put(id,text,x,y,w,h,style,click,tip,edit,icon)
         local a=widgets[id]
         if not a then
             a=create(edit and "EditBox" or "Button",nil,root)
@@ -117,7 +120,7 @@ function G.panel(create,parent,app,host)
         a:SetSize(w,h)
         a:SetText(text)
         a.paint=D.paint(id,style or "text",click~=nil)
-        host.paint(a,style or "text",tip or text,D)
+        host.paint(a,style or "text",tip or text,D,id,text,icon)
         if a.Show then a:Show() end
         if not edit then
             local handler
@@ -138,7 +141,7 @@ function G.panel(create,parent,app,host)
     local function amount(key,value,x,y)
         local group=G.money.entry(widgets[key] or {},function(i,label)
             local offset=({0,103,155})[i]
-            local width=i==1 and 84 or 33
+            local width=i==1 and 86 or 33
             local f=put(key..label,"",x+offset,y,width,30,"raised",nil,
                 ({"Gold","Silver 0–99","Copper 0–99"})[i],true)
             put(key..label.."Label",label,x+offset+width,y,18,30,i==1 and "gold" or "muted")
@@ -303,9 +306,9 @@ function G.panel(create,parent,app,host)
         root:SetSize(w,h) root:SetPoint("TOPLEFT",p.x,-p.y)
         host.paint(root,"base","Gold Finder",D)
         put("brand","◇ Gold Finder",16,10,176,36,"gold")
-        put("offline",u.book and "OFFLINE · MANUAL" or "SYNTHETIC PREVIEW",198,10,160,36,"warning")
-        put("available","Gold  "..money(b and b.available),w-637,2,190,24)
-        put("chosen",(b and b.mode=="hypothetical" and "Hypothetical  " or "Budget  ")..money(b and b.limit),w-637,25,190,24,"gold")
+        put("offline",host.samples and "SYNTHETIC DEMO" or u.book and "OFFLINE · MANUAL" or "SYNTHETIC PREVIEW",192,10,host.samples and 125 or 160,36,"warning")
+        put("available","Gold  "..money(b and b.available),w-678,2,231,24)
+        put("chosen",(b and b.mode=="hypothetical" and "Hypothetical  " or "Budget  ")..money(b and b.limit),w-678,25,231,24,"gold")
         amount("budget",b and b.limit,w-442,12)
         put("apply","Apply",w-234,12,57,30,"raised",function()
             local text=widgets.budget:GetText()
@@ -325,13 +328,26 @@ function G.panel(create,parent,app,host)
                 local row=(y-150)/22
                 top=y+(row>=2 and 8 or 0)+(row>=4 and 8 or 0)+(row>=7 and 6 or 0)+(row>=11 and 6 or 0)
             end
-            put("line"..y,t,x+12,top,l.rail-32,22,color)
+            local selected=u.selected[u:key()]
+            local icon=host.samples and selected and (selected.icon or selected.index)
+            if icon and t:sub(1,#selected.name)==selected.name then t="◇ "..t end
+            put("line"..y,t,x+12,top,l.rail-32,22,color,nil,nil,nil,icon)
             y=y+22
+        end
+        local total
+        local function cards(items)
+            local width=math.floor((x-32)/#items)
+            for i,pair in ipairs(items) do
+                local left=16+(i-1)*width
+                put("summary"..i,pair[1],left,101,width-4,16,"muted")
+                put("value"..i,pair[2],left,117,width-4,23,pair[3] or "gold")
+            end
         end
         if u.dialog then dialog(l)
         elseif u.tab=="Settings" then settings()
         else
             local n=u:page(delta)
+            total=n
             local o,group=u:detail()
             local headers,keys,widths
             if u.tab=="Opportunities" then
@@ -376,7 +392,9 @@ function G.panel(create,parent,app,host)
                 elseif not u.portfolio then line(n>0 and "Details unavailable · Verify data" or u:status(),"muted") end
             elseif u.tab=="Investments" then
                 local t=u.openTotals or G.activeTotals(u.data.active)
-                put("active",t.count.." active   ·   Outstanding "..money(t.basis).."   ·   Expenses "..money(t.expense),16,104,x-24,32)
+                if host.samples then
+                    cards({{"Active",t.count.." lots"},{"Outstanding",money(t.basis)},{"Expenses",money(t.expense)},{"Known projection",money(t.profit),tone(t.profit)}})
+                else put("active",t.count.." active   ·   Outstanding "..money(t.basis).."   ·   Expenses "..money(t.expense),16,104,x-24,32) end
                 if u.book then
                     line("Active realized  "..money(t.realized),tone(t.realized))
                     line("Deposits held  "..money(t.held))
@@ -396,13 +414,16 @@ function G.panel(create,parent,app,host)
                         actions(o,x+6,h-86)
                     end
                 else
-                line("Known projections · "..t.unknown.." pending","gold")
+                line("Portfolio / "..t.unknown.." pending","gold")
                 line("Remaining proceeds  "..money(t.proceeds))
                 line("Remaining profit  "..money(t.profit),tone(t.profit))
                 if o then
                     line(o.name,"gold") line(o.status,"warning")
                     line(o.left.." of "..o.quantity.." left · "..D.labels[o.strategy])
-                    line("Paid "..money(o.cost).." · Fees "..money(o.expense))
+                    if host.samples then
+                        line("Acquisition  "..money(o.cost))
+                        line("Expenses  "..money(o.expense))
+                    else line("Paid "..money(o.cost).." · Fees "..money(o.expense)) end
                     line("Projected net  "..money(profit(o)),tone(profit(o)))
                     for _,action in ipairs(D.actions) do line(action.." · Future","disabled") end
                 end
@@ -417,7 +438,13 @@ function G.panel(create,parent,app,host)
                 put("strategy",D.labels[u.historyCategory],165,104,140,32,"raised",function()
                     u.historyCategory=nextOf(D.categories,u.historyCategory) u.first=1
                 end)
-                line("Lifetime realized  "..money(t.lifetime),tone(t.lifetime))
+                if host.samples then
+                    put("summary5","Lifetime realized",320,101,180,16,"muted")
+                    put("value5",money(t.lifetime),320,117,180,23,tone(t.lifetime))
+                    put("summary6","Period profit",508,101,x-525,16,"muted")
+                    put("value6",money(t.profit),508,117,x-525,23,tone(t.profit))
+                    line("Performance","gold")
+                else line("Lifetime realized  "..money(t.lifetime),tone(t.lifetime)) end
                 line("Selected period · "..#t.rows.." completed","gold")
                 if u.book then
                     line("Spent  "..money(t.spending).." · Completed "..money(t.cost))
@@ -458,7 +485,7 @@ function G.panel(create,parent,app,host)
                         else cells={name,r.quantity,D.labels[r.strategy],money(r.cost),money(r.capital),money(profit(r)),pct(profit(r)*100/r.cost),risk(r)} end
                         local style=(label=="Profit" or label=="Realized" or label=="Projected") and tone(label=="Projected" and r.projection or profit(r)) or (label=="Risk" and risk(r)=="High" and "warning")
                         put("cell"..i.."_"..j,""..cells[j],left,179+(i-1)*l.row,width,l.row-1,
-                            style or (r==selected and "selected" or "surface"),function() u:select(r) end)
+                            style or (r==selected and "selected" or "surface"),function() u:select(r) end,nil,nil,r.icon or r.index)
                     end
                 end
                 left=left+width
@@ -468,7 +495,8 @@ function G.panel(create,parent,app,host)
             put("next","↓",56,h-78,35,28,"raised",function() u:page(l.visible) end)
             put("count",(n==0 and 0 or u.first).." – "..math.min(n,u.first+l.visible-1).." of "..n,100,h-78,185,28,"muted")
         end
-        put("status",u.error or (u.tab=="Opportunities" and u:status() or (u.book and "Manual ledger · No transaction execution" or "Synthetic examples · No transactions or saved history")),16,h-40,w-(host.samples and 100 or 32),30,u.error and "warning" or "muted")
+        if host.scroll then host.scroll(l,total,u.first) end
+        put("status",u.error or (u.tab=="Opportunities" and u:status() or (host.samples and "Synthetic demonstration only / No game data or saved transactions") or (u.book and "Manual ledger · No transaction execution" or "Synthetic examples · No transactions or saved history")),16,h-40,w-(host.samples and 100 or 32),30,u.error and "warning" or "muted")
     end
     host.mouse(root,function(delta) if not u.dialog then refresh(-delta) end end,
         function(x,y) u:move(x,y) refresh() end)

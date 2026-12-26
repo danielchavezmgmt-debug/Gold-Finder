@@ -5,7 +5,7 @@ G.config = C
 function C.load(saved)
     local prefs = { schema = 1, minimum = 1000, vendor = true, market = true,
         disenchant = true, sort = "profit", descending = true, view = "individual",
-        allowLow = true, maxRisk = 4, sound = false, minimap = true, compact = false, scale=100, category="all", x=40, y=40 }
+        allowLow = true, maxRisk = 4, sound = false, minimap = true, compact = false, scale=100, orbitX=293, orbitY=293, category="all", x=40, y=40 }
     if saved == nil then return prefs end
     if type(saved) ~= "table" or saved.schema ~= 1 then return prefs, "SCHEMA" end
     local warning
@@ -14,6 +14,7 @@ function C.load(saved)
         if v ~= nil then
             if (type(default) == "boolean" and type(v) == "boolean")
                 or ((key=="x" or key=="y") and money.valid(v) and v<=16384)
+                or ((key=="orbitX" or key=="orbitY") and money.valid(v) and v<=2000)
                 or (key=="scale" and money.valid(v) and v>=65 and v<=140)
                 or (key=="category" and (v=="all" or v=="VENDOR" or v=="MARKET" or v=="DISENCHANT"))
                 or (key == "minimum" and money.valid(v))
