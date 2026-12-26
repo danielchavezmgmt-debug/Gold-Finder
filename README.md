@@ -1,10 +1,16 @@
 # Gold Finder
 
-Version 0.9.1-dev · World of Warcraft Forever · Interface 16001
+Version 0.10.0-dev · World of Warcraft Forever · Interface 16001
 
-This personal project provides a visual demonstration using synthetic examples. The command `/goldfinder` and the draggable coin minimap shortcut toggle the window. The demonstration does not access live prices, request auctions, read player funds, save economic records or execute transactions.
+The complete addon is in GoldFinder/. No custom artwork or external libraries are required. This version uses native UI components and awaits in-game verification.
 
-The complete readable addon source is in `GoldFinder/`. The entry manifest is `GoldFinder/GoldFinder.toc`. The artwork in `GoldFinder/Art/` is original. This revision uses a passive window lifecycle guard when supported. It never initiates an auction request. Settings last for the current session. This revision awaits in-game visual verification.
+- /goldfinder opens the character window. The minimap coin toggles it.
+- /goldfinder demo opens isolated synthetic examples.
+- Character mode reads available money for the current budget. Manual limits reset at login or UI reload. Balance changes do not create transactions.
+- WoW saves presentation preferences and keeps ledger data per character. No balance history or synthetic investments are saved.
+- Auction House visibility events only invalidate local state. Live scans, new live recommendations, automatic transaction observation and automated gameplay are disabled.
+
+Replace an old GoldFinder directory completely when updating. The Art directory from 0.9.1-dev is obsolete.
 
 ## Notices
 

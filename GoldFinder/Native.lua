@@ -1,69 +1,77 @@
 local _,G=...
 local N,S=G.foundation,G.skin
-local function rgb(hex)
-    return tonumber(hex:sub(2,3),16)/255,tonumber(hex:sub(4,5),16)/255,tonumber(hex:sub(6,7),16)/255
+local tabs={Opportunities=true,Investments=true,History=true}
+local function widget(api,kind,parent,template)
+    if template then
+        local ok,w=pcall(api.CreateFrame,kind,nil,parent,template)
+        if ok and w then return w end
+    end
+    return api.CreateFrame(kind,nil,parent)
 end
-local function texture(frame,layer)
-    local t=frame:CreateTexture(nil,layer)
-    t:SetAllPoints()
-    return t
-end
-local function label(frame)
-    local f=frame:CreateFontString(nil,"OVERLAY","GameFontHighlight")
-    f:SetPoint("TOPLEFT",3,0)
-    f:SetPoint("BOTTOMRIGHT",-3,0)
-    f:SetWordWrap(false)
-    return f
-end
-local function create(api,kind,parent)
-    local a=api.CreateFrame(kind,nil,parent)
-    a.gfBackground=texture(a,"BACKGROUND")
-    if kind=="Button" then
-        a.gfLabel=label(a)
-        a:SetFontString(a.gfLabel)
-        a:SetScript("OnEnter",function(self)
-            if self.paint.hover then
-                self.gfBackground:SetColorTexture(rgb(self.paint.hover))
-                self.gfLabel:SetTextColor(rgb(G.design.colors.text))
-            end
-            if self.gfTip and self.gfHint then
-                self.gfTip.text:SetText(self.gfHint)
-                self.gfTip:Show()
-            end
-        end)
-        a:SetScript("OnLeave",function(self)
-            if self.gfTip then self.gfTip:Hide() end
-            N.paint(self)
-        end)
-    elseif kind=="EditBox" then
-        a:SetAutoFocus(false)
-        a:SetFontObject("GameFontHighlightSmall")
-        a:SetJustifyH("CENTER")
-        a:SetScript("OnEscapePressed",function(self) self:ClearFocus() end)
-        a:SetScript("OnEnterPressed",function(self) self:ClearFocus() end)
+local function create(api,kind,parent,id,click)
+    if kind=="Frame" then
+        local frame=widget(api,kind,parent,"BackdropTemplate")
+        if frame.SetBackdrop then
+            frame:SetBackdrop({bgFile="Interface\\DialogFrame\\UI-DialogBox-Background",
+                edgeFile="Interface\\DialogFrame\\UI-DialogBox-Border",tile=true,
+                tileSize=32,edgeSize=16,insets={left=4,right=4,top=4,bottom=4}})
+        end
+        return frame
+    end
+    if kind=="EditBox" then
+        local edit=widget(api,kind,parent,"InputBoxTemplate")
+        edit:SetAutoFocus(false)
+        edit:SetFontObject("GameFontHighlightSmall")
+        edit:SetJustifyH("CENTER")
+        edit:SetScript("OnEscapePressed",function(self) self:ClearFocus() end)
+        edit:SetScript("OnEnterPressed",function(self) self:ClearFocus() end)
+        return edit
+    end
+    local cell=id and id:match("^cell")
+    local tab=tabs[id]
+    local template=tab and "PanelTabButtonTemplate" or
+        ((click or id=="scan" or id=="record") and not cell and not id:match("^head") and "UIPanelButtonTemplate")
+    local a=widget(api,"Button",parent,template)
+    local f=a.GetFontString and a:GetFontString()
+    if not f then
+        f=a:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
+        f:SetPoint("TOPLEFT",2,0)
+        f:SetPoint("BOTTOMRIGHT",-2,0)
+        f:SetWordWrap(false)
+        a:SetFontString(f)
+    end
+    a.gfLabel=f
+    if cell and a.SetHighlightTexture then a:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight","ADD") end
+    local function enter()
+        if a.gfHint and api.GameTooltip then
+            api.GameTooltip:SetOwner(a,"ANCHOR_RIGHT")
+            api.GameTooltip:SetText(a.gfHint)
+            api.GameTooltip:Show()
+        end
+    end
+    local function leave()
+        if api.GameTooltip and api.GameTooltip:IsOwned(a) then api.GameTooltip:Hide() end
+    end
+    if a.HookScript then
+        a:HookScript("OnEnter",enter)
+        a:HookScript("OnLeave",leave)
+        a:HookScript("OnHide",leave)
     end
     return a
 end
-function N.paint(a)
-    local c=G.design.colors
-    local p=a.paint
-    if not a.gfDecor then a.gfBackground:SetColorTexture(rgb(p and p.background or c.base)) end
-    if not p then return end
-    local f=a.gfLabel or a
-    f:SetTextColor(rgb(p.color or c.text))
-    if a.gfLabel then
-        local font=f:GetFont()
-        if font then f:SetFont(font,p.size) end
-        f:SetJustifyH(string.upper(p.align))
-        S.fit(a)
-    end
-end
-
 local function window(api,app,mini)
     local screen=api.UIParent
-    local host={examples=true,samples=N.samples()}
-    local root,tip,refresh,u
+    local host={examples=app.preview,samples=app.preview and N.samples(),
+        mode=app.preview and "SYNTHETIC DEMO" or "CHARACTER"}
+    local root,refresh,u
     local coins=S.currency(api)
+    function host.status()
+        if app.preview then return "Synthetic examples only. Use /goldfinder to return to your character." end
+        if app.warning then return "Settings could not be loaded. Original saved data preserved." end
+        if not app.budget then return "Character funds unavailable. Scanning disabled." end
+        if app.ledgerStatus then return app.ledgerStatus end
+        return (app.ahStatus or "Auction House status unavailable").." / Scanning disabled / Examples: /goldfinder demo"
+    end
     local function dimensions()
         local w,h=screen:GetWidth(),screen:GetHeight()
         local l=(app.prefs.compact or w<1400 or h<850) and G.design.compact or G.design.desktop
@@ -72,8 +80,8 @@ local function window(api,app,mini)
         host.preset=l
         if root then root:SetScale(scale) end
     end
-    local function factory(kind,_,parent)
-        local a=create(api,kind,parent)
+    local function factory(kind,_,parent,id,click)
+        local a=create(api,kind,parent,id,click)
         if kind=="Frame" then
             root=a
             host.scroll=S.scroll(api,root,function(delta) refresh(delta) end)
@@ -81,38 +89,39 @@ local function window(api,app,mini)
             root:SetClampedToScreen(true)
             root:SetMovable(true)
             root:EnableMouse(true)
-            tip=api.CreateFrame("Frame",nil,root)
-            tip:SetSize(480,28)
-            tip:SetPoint("BOTTOM",0,4)
-            tip:SetFrameLevel(root:GetFrameLevel()+8)
-            texture(tip,"BACKGROUND"):SetColorTexture(rgb(G.design.colors.tooltip))
-            tip.text=label(tip)
-            tip:Hide()
         end
         return a
     end
-    function host.paint(a,style,hint,design,id,text,icon)
-        if not id then
-            N.paint(a)
-            S.frame(a,host.view,host.preset)
-            return
+    function host.paint(a,style,hint,design,id,text,item)
+        if not id or not a.gfLabel then return end
+        local icon=item and S.icon(api,not app.preview and item or nil)
+        local formatted=S.format(coins,id,text,icon)
+        a:SetText(formatted)
+        local f=a.gfLabel
+        if tabs[id] then
+            local select=style=="selected" and api.PanelTemplates_SelectTab or api.PanelTemplates_DeselectTab
+            if select then pcall(select,a) end
         end
-        S.button(a,id,style)
-        if a.gfLabel then
-            a:SetText(S.format(coins,id,text,icon))
-            hint=hint==text and a:GetText() or S.format(coins,id,hint,icon)
+        if f.SetFontObject then
+            local small=id:match("^cell") or id:match("^head") or id:match("^summary") or id=="status" or id=="chosen"
+            f:SetFontObject(id=="brand" and "GameFontNormalLarge" or small and "GameFontHighlightSmall" or "GameFontHighlight")
         end
-        N.paint(a)
-        if a.gfLabel then
-            a.gfTip,a.gfHint=tip,hint
-            a:EnableMouse(a.paint.hover~=nil)
+        f:SetJustifyH(id:match("Label$") and "CENTER" or string.upper(a.paint.align))
+        local tint=style=="negative" and api.RED_FONT_COLOR or style=="positive" and api.GREEN_FONT_COLOR
+            or (style=="selected" or style=="gold" or style=="warning") and api.NORMAL_FONT_COLOR
+            or style=="disabled" and api.GRAY_FONT_COLOR or api.HIGHLIGHT_FONT_COLOR
+        if tint then f:SetTextColor(tint.r,tint.g,tint.b) end
+        if f.GetUnboundedStringWidth and f:GetUnboundedStringWidth()>a:GetWidth()-5 and f.SetFontObject then
+            f:SetFontObject("GameFontHighlightSmall")
         end
+        a.gfHint=hint==text and formatted or S.format(coins,id,hint,icon)
+        a:EnableMouse(a.paint.hover~=nil)
     end
-    function host.sync(p,view)
-        host.view=view
+    function host.sync()
         dimensions()
-        tip:Hide()
-        if mini then if p.minimap or not N.driver.slash then mini:Show() else mini:Hide() end end
+        if mini then
+            if app.prefs.minimap or not N.driver.slash then mini:Show() else mini:Hide() end
+        end
     end
     function host.mouse(frame,wheel,move)
         frame:EnableMouseWheel(true)
@@ -123,16 +132,13 @@ local function window(api,app,mini)
             frame:StopMovingOrSizing()
             move(frame:GetLeft(),host.height-frame:GetTop())
         end)
-        frame:SetScript("OnHide",function() frame:StopMovingOrSizing() tip:Hide() end)
+        frame:SetScript("OnHide",function() frame:StopMovingOrSizing() end)
         -- Resize by scaling the entire preset, keeping the table and rail together.
         for _,direction in ipairs({-1,1}) do
-            local button=api.CreateFrame("Button",nil,frame)
+            local button=widget(api,"Button",frame,"UIPanelButtonTemplate")
             button:SetPoint("BOTTOMRIGHT",direction<0 and -46 or -16,12)
             button:SetSize(26,26)
-            texture(button,"BACKGROUND"):SetColorTexture(rgb(G.design.colors.raised))
-            local title=label(button)
-            title:SetText(direction<0 and "-" or "+")
-            title:SetTextColor(rgb(G.design.colors.gold))
+            button:SetText(direction<0 and "-" or "+")
             button:SetScript("OnClick",function()
                 local current=math.floor(frame:GetScale()*100+0.5)
                 app.prefs.scale=math.min(140,math.max(65,current+direction*5))
@@ -155,8 +161,21 @@ local function registerSlash(api,toggle)
     api.SlashCmdList.GOLDFINDER=toggle
     return true
 end
--- Storage is a separate injected capability. The shell bootstrap passes none.
-function N.install(api,name,storage)
+
+-- WoW selects the per-character file. Do not collect name, GUID or account.
+local slot="per-character-v1"
+function N.balance(api,app)
+    if app.preview then return false end
+    local ok,value=pcall(function()
+        local n=api.GetMoney()
+        if api.issecretvalue and api.issecretvalue(n) then return end
+        if G.money.valid(n) then return n end
+    end)
+    app.budget,app.budgetError=G.config.budget(ok and value or nil,app.override)
+    return app.budget~=nil
+end
+
+function N.install(api,name)
     if N.driver then return N.driver end
     local driver=api.CreateFrame("Frame")
     N.driver=driver
@@ -164,20 +183,52 @@ function N.install(api,name,storage)
     driver:SetScript("OnEvent",function(_,event,loaded)
         if event~="ADDON_LOADED" or loaded~=name or driver.app then return end
         driver:UnregisterEvent("ADDON_LOADED")
-        local app=G.new(storage and storage.GoldFinderDB,N.ports())
+        local saved=api.GoldFinderDB
+        local app=G.new(saved,N.ports())
         driver.app=app
-        app.preview=true
-        driver.lifecycle=N.observeWindow(api,app.session)
-        app.budget=G.config.budget(1250000)
-        -- Save only validated preferences. Leave rejected data untouched.
-        local writable=storage and not app.warning
-        local root,refresh,u,mini
-        local function toggle()
-            if not root then
-                root,refresh,u=window(api,app,mini)
-                driver.panel,driver.view=root,u
-            elseif root:IsShown() then u:close() refresh()
-            else u.closed=false root:Show() refresh() end
+        local windows,mini={},nil
+        local function update()
+            local w=windows.character
+            if not w then return end
+            w.view.book=app.ledger
+            if not w.root:IsShown() or w.view.dialog then return end
+            local fields=w.view.controls
+            for _,a in pairs(fields) do
+                if a.HasFocus and a:HasFocus() then return end
+            end
+            w.refresh()
+        end
+        driver.lifecycle=N.observeWindow(api,app.session,function(status)
+            app.ahStatus=status
+            update()
+        end)
+        local function toggle(message)
+            local demo=type(message)=="string" and message:lower():match("^%s*demo%s*$")~=nil
+            local key=demo and "examples" or "character"
+            local w=windows[key]
+            for _,other in pairs(windows) do
+                if other.root:IsShown() then
+                    other.view:close()
+                    other.refresh()
+                    if other==w then return end
+                end
+            end
+            if not w then
+                local owner=app
+                if demo then
+                    owner=G.new(nil,N.ports())
+                    owner.preview=true
+                    owner.budget=G.config.budget(1250000)
+                end
+                w={}
+                w.root,w.refresh,w.view=window(api,owner,not demo and mini or nil)
+                windows[key]=w
+            else
+                w.view.closed=false
+                w.root:Show()
+                w.refresh()
+            end
+            driver.panel,driver.view=w.root,w.view
         end
         driver.slash=registerSlash(api,toggle)
         if api.Minimap then
@@ -187,18 +238,58 @@ function N.install(api,name,storage)
                 mini:SetScale(api.Minimap:GetEffectiveScale()/api.UIParent:GetEffectiveScale())
             end
             S.minimap(api,mini,app.prefs)
-            mini:SetScript("OnClick",toggle)
+            mini:SetScript("OnClick",function() toggle() end)
             driver.mini=mini
             if not app.prefs.minimap and driver.slash then mini:Hide() end
         end
-        if not writable then driver:SetScript("OnEvent",nil) return end
-        driver:RegisterEvent("PLAYER_LOGOUT")
+
+        local source=api.GoldFinderInvestments
+        local loader,logged
+        local function pump()
+            local result=loader:step()
+            if result==false then return end
+            driver:SetScript("OnUpdate",nil)
+            if result then app.ledgerStatus=nil
+            else app.ledgerStatus="Ledger unavailable. Original saved records preserved." end
+            update()
+        end
+        local function login()
+            if logged then return end
+            logged=true
+            N.balance(api,app)
+            local clock=api.GetTimePreciseSec or api.GetTime
+            local utc=api.GetServerTime
+            local ok,job=pcall(N.character,app,slot,source,clock,utc)
+            if ok and job then
+                loader=job
+                app.ledgerStatus="Loading character history..."
+                driver:SetScript("OnUpdate",pump)
+                pump()
+            else app.ledgerStatus="Ledger unavailable. Original saved records preserved." end
+            update()
+        end
         driver:SetScript("OnEvent",function(_,signal)
-            if signal=="PLAYER_LOGOUT" and writable then
-                local clean,why=G.config.load(app.prefs)
-                if not why then storage.GoldFinderDB=clean end
+            if signal=="PLAYER_LOGIN" then login()
+            elseif signal=="PLAYER_MONEY" and logged then
+                N.balance(api,app)
+                update()
+            elseif signal=="PLAYER_LOGOUT" then
+                driver:SetScript("OnUpdate",nil)
+                if not app.warning and api.GoldFinderDB==saved then
+                    local clean,why=G.config.load(app.prefs)
+                    if not why then api.GoldFinderDB=clean end
+                end
+                if loader and api.GoldFinderInvestments==source then
+                    local data=loader:snapshot(slot)
+                    if data then api.GoldFinderInvestments=data end
+                    loader:cancel()
+                end
             end
         end)
+        for _,signal in ipairs({"PLAYER_LOGIN","PLAYER_MONEY","PLAYER_LOGOUT"}) do
+            driver:RegisterEvent(signal)
+        end
+        if api.IsLoggedIn and api.IsLoggedIn() then login() end
     end)
     return driver
 end

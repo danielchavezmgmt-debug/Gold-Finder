@@ -82,6 +82,7 @@ local function details(u,o,group,line)
         elseif o.scenarios then
             line("One relist  "..money(o.scenarios.relist[1].profit))
             line("Break-even per unit  "..money(o.breakEven))
+        elseif o.strategy=="MARKET" then line("Example resale  "..money(o.gross))
         else line("NPC per unit  "..money(o.unitExit)) end
     elseif group then
         local same=group.byQuantity[o.quantity]
@@ -111,7 +112,7 @@ function G.panel(create,parent,app,host)
     local function put(id,text,x,y,w,h,style,click,tip,edit,icon)
         local a=widgets[id]
         if not a then
-            a=create(edit and "EditBox" or "Button",nil,root)
+            a=create(edit and "EditBox" or "Button",nil,root,id,click~=nil)
             widgets[id]=a
         end
         a.active=true
@@ -306,7 +307,7 @@ function G.panel(create,parent,app,host)
         root:SetSize(w,h) root:SetPoint("TOPLEFT",p.x,-p.y)
         host.paint(root,"base","Gold Finder",D)
         put("brand","◇ Gold Finder",16,10,176,36,"gold")
-        put("offline",host.samples and "SYNTHETIC DEMO" or u.book and "OFFLINE · MANUAL" or "SYNTHETIC PREVIEW",192,10,host.samples and 125 or 160,36,"warning")
+        put("offline",host.mode or (u.book and "OFFLINE · MANUAL" or "SYNTHETIC PREVIEW"),192,10,host.mode and 125 or 160,36,"warning")
         put("available","Gold  "..money(b and b.available),w-678,2,231,24)
         put("chosen",(b and b.mode=="hypothetical" and "Hypothetical  " or "Budget  ")..money(b and b.limit),w-678,25,231,24,"gold")
         amount("budget",b and b.limit,w-442,12)
@@ -314,9 +315,9 @@ function G.panel(create,parent,app,host)
             local text=widgets.budget:GetText()
             if not text or not u:budget(text) then u.error="Check gold, silver and copper." end
         end)
-        put("restore","Use gold",w-172,12,74,30,"raised",function() u:budget(nil) end)
-        put("gear","⚙",w-94,12,34,30,"raised",function() u:navigate("Settings") end,"Settings")
-        put("close","×",w-50,12,34,30,"raised",function() u:close() end,"Close")
+        put("restore",host.mode and "Reset" or "Use gold",w-172,12,host.mode and 59 or 74,30,"raised",function() u:budget(nil) end)
+        put("gear",host.mode and "Options" or "⚙",host.mode and w-110 or w-94,12,host.mode and 67 or 34,30,"raised",function() u:navigate("Settings") end,"Settings")
+        put("close","×",host.mode and w-40 or w-50,12,host.mode and 30 or 34,30,"raised",function() u:close() end,"Close")
         for i,k in ipairs(D.tabs) do
             put(k,k,16+(i-1)*145,57,142,33,u.tab==k and "selected" or "surface",function() u:navigate(k) end)
         end
@@ -329,7 +330,7 @@ function G.panel(create,parent,app,host)
                 top=y+(row>=2 and 8 or 0)+(row>=4 and 8 or 0)+(row>=7 and 6 or 0)+(row>=11 and 6 or 0)
             end
             local selected=u.selected[u:key()]
-            local icon=host.samples and selected and (selected.icon or selected.index)
+            local icon=selected and (host.samples and true or selected.itemID)
             if icon and t:sub(1,#selected.name)==selected.name then t="◇ "..t end
             put("line"..y,t,x+12,top,l.rail-32,22,color,nil,nil,nil,icon)
             y=y+22
@@ -343,7 +344,9 @@ function G.panel(create,parent,app,host)
                 put("value"..i,pair[2],left,117,width-4,23,pair[3] or "gold")
             end
         end
-        if u.dialog then dialog(l)
+        if host.mode and not app.preview and not u.book and (u.tab=="History" or u.tab=="Investments") then
+            put("pending",app.ledgerStatus or "Character ledger unavailable",28,193,w-56,40,"warning")
+        elseif u.dialog then dialog(l)
         elseif u.tab=="Settings" then settings()
         else
             local n=u:page(delta)
@@ -389,7 +392,12 @@ function G.panel(create,parent,app,host)
                     end
                     local enabled=u.book or (host.examples and not host.samples)
                     put("record","Record purchase",w-160,h-86,146,32,enabled and "gold" or "disabled",enabled and function() u:record() end)
-                elseif not u.portfolio then line(n>0 and "Details unavailable · Verify data" or u:status(),"muted") end
+                elseif not u.portfolio then
+                    if host.mode and not app.preview then
+                        line("Manual scanning disabled","muted")
+                        line("No auction requests sent.")
+                    else line(n>0 and "Details unavailable · Verify data" or u:status(),"muted") end
+                end
             elseif u.tab=="Investments" then
                 local t=u.openTotals or G.activeTotals(u.data.active)
                 if host.samples then
@@ -471,7 +479,7 @@ function G.panel(create,parent,app,host)
             local left=16
             local selected=u.selected[u:key()]
             for j,label in ipairs(headers) do
-                local width=math.floor((x-30)*widths[j]/100)
+                local width=math.floor((x-(host.mode and 44 or 30))*widths[j]/100)
                 local key=keys and not u.portfolio and keys[j]
                 put("head"..j,label..(key==p.sort and (p.descending and " ↓" or " ↑") or ""),left,150,width,27,"muted",
                     key and function() u:filter(p.category,key,not (key==p.sort and p.descending),u.screenRisk,u.highOnly) end)
@@ -485,18 +493,18 @@ function G.panel(create,parent,app,host)
                         else cells={name,r.quantity,D.labels[r.strategy],money(r.cost),money(r.capital),money(profit(r)),pct(profit(r)*100/r.cost),risk(r)} end
                         local style=(label=="Profit" or label=="Realized" or label=="Projected") and tone(label=="Projected" and r.projection or profit(r)) or (label=="Risk" and risk(r)=="High" and "warning")
                         put("cell"..i.."_"..j,""..cells[j],left,179+(i-1)*l.row,width,l.row-1,
-                            style or (r==selected and "selected" or "surface"),function() u:select(r) end,nil,nil,r.icon or r.index)
+                            style or (r==selected and "selected" or "surface"),function() u:select(r) end,nil,nil,host.samples and true or r.itemID)
                     end
                 end
                 left=left+width
             end
-            if n==0 then put("empty",u.tab=="History" and "No completed investments" or "No matching rows",28,220,x-60,34,"muted") end
-            put("back","↑",16,h-78,35,28,"raised",function() u:page(-l.visible) end)
-            put("next","↓",56,h-78,35,28,"raised",function() u:page(l.visible) end)
+            if n==0 then put("empty",u.tab=="History" and "No completed investments" or u.tab=="Investments" and "No active investments" or host.mode and not app.preview and "No live results. Type /goldfinder demo for isolated examples." or "No matching rows",28,220,x-60,34,"muted") end
+            put("back",host.mode and "<" or "↑",16,h-78,35,28,"raised",function() u:page(-l.visible) end)
+            put("next",host.mode and ">" or "↓",56,h-78,35,28,"raised",function() u:page(l.visible) end)
             put("count",(n==0 and 0 or u.first).." – "..math.min(n,u.first+l.visible-1).." of "..n,100,h-78,185,28,"muted")
         end
         if host.scroll then host.scroll(l,total,u.first) end
-        put("status",u.error or (u.tab=="Opportunities" and u:status() or (host.samples and "Synthetic demonstration only / No game data or saved transactions") or (u.book and "Manual ledger · No transaction execution" or "Synthetic examples · No transactions or saved history")),16,h-40,w-(host.samples and 100 or 32),30,u.error and "warning" or "muted")
+        put("status",u.error or (host.status and host.status()) or (u.tab=="Opportunities" and u:status() or (host.samples and "Synthetic demonstration only / No game data or saved transactions") or (u.book and "Manual ledger · No transaction execution" or "Synthetic examples · No transactions or saved history")),16,h-40,w-(host.mode and 100 or 32),30,u.error and "warning" or "muted")
     end
     host.mouse(root,function(delta) if not u.dialog then refresh(-delta) end end,
         function(x,y) u:move(x,y) refresh() end)

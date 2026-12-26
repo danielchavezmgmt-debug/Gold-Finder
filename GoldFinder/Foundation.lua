@@ -158,7 +158,7 @@ end
 
 -- These three UI signals only revoke work. No event payload, throttle signal
 -- or visibility transition is evidence of permission to begin a request.
-function N.observeWindow(api,session)
+function N.observeWindow(api,session,notify)
     local valid=api.C_EventUtils and api.C_EventUtils.IsEventValid
     if type(valid)~="function" then return nil,"UNVERIFIED" end
     local names={"AUCTION_HOUSE_CLOSED","AUCTION_HOUSE_DISABLED","AUCTION_HOUSE_SHOW"}
@@ -176,7 +176,11 @@ function N.observeWindow(api,session)
             return nil,"UNAVAILABLE"
         end
     end
-    frame:SetScript("OnEvent",function(_,name) b:event(name) end)
+    frame:SetScript("OnEvent",function(_,name)
+        b:event(name)
+        if notify then notify(b.shown and "Auction House shown" or
+            (session.state=="CLOSED" and "Auction House closed" or "Auction House unavailable")) end
+    end)
     return frame
 end
 
@@ -206,4 +210,16 @@ function N.accounts(app,storage,slot,clock,utc,balance)
         return true
     end
     return account
+end
+
+-- Single-item, manual search preflight. Never obtains a provider or invokes
+-- a game API. A shown UI cannot stand in for independently checked state.
+function N.searchCheck(session,intent)
+    if type(intent)~="table" or intent.manual~=true then return nil,"MANUAL_REQUIRED" end
+    if session.state~="OPEN" or intent.generation~=session.generation then return nil,"STALE" end
+    if intent.active~=true or intent.ready~=true then return nil,"NOT_READY" end
+    if not G.money.valid(intent.itemID) or intent.itemID==0 then return nil,"ITEM" end
+    if intent.owned~=true then return nil,"AMBIGUOUS" end
+    -- No user preference or event payload can grant dispatch permission.
+    return nil,"DISABLED"
 end

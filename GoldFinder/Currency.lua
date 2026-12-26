@@ -21,8 +21,12 @@ end
 
 function M.format(n)
     if not M.valid(n) then return "Unavailable" end
-    return string.format("%.0fg %02ds %02dc", math.floor(n / 10000),
-        math.floor(n / 100) % 100, n % 100)
+    if n==0 then return "0" end
+    local g,s,c=math.floor(n/10000),math.floor(n/100)%100,math.floor(n%100)
+    local text=g>0 and string.format("%.0fg",g) or ""
+    if s>0 then text=text..(text~="" and " " or "")..s.."s" end
+    if c>0 then text=text..(text~="" and " " or "")..c.."c" end
+    return text
 end
 
 function M.profit(proceeds, cost)

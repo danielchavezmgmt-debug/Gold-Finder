@@ -6,6 +6,7 @@ function G.new(saved, ports)
     local listings = ports and ports.listings
 
     function app:beginGame()
+        self.override=nil
         if self.session then
             self.session:change("CLOSED")
         else
@@ -22,6 +23,7 @@ function G.new(saved, ports)
         if self.scan.model and G.providers.block(listings,"listings") then
             return nil,"NOT_READY"
         end
+        self.override=amount
         self.budget = nextBudget
         if self.scan.model then return true,self.scan:recalculate(true) end
         return true
@@ -44,7 +46,7 @@ function G.new(saved, ports)
             return self.session.generation~=gen or self.scan.state~="COMPLETE" or rows~=self.scan.results
         end})
     end
-    -- Offline host supplies an opaque character slot and UTC seconds.
+    -- The host supplies an opaque character slot and UTC seconds.
     -- Never bind game globals or overwrite a rejected snapshot here.
     function app:openLedger(scope,snapshot,now)
         if self.preview or self.ledger or type(now)~="function" then return nil,"CONTEXT" end
@@ -62,5 +64,5 @@ function G.new(saved, ports)
     return app
 end
 
--- TOC load is inert. SavedVariables binding awaits a separately approved lifecycle.
+-- Bootstrap owns the character application after ADDON_LOADED.
 G.instance = G.new()
