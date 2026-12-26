@@ -78,7 +78,7 @@ function S.bind(api,app,update)
         local suffix=not left and " / cooldown unknown" or left>0 and " / "..left.."s cooldown" or ""
         if j then
             if j.verify then
-                local done=j.finder and (j.n+j.finder.processed) or j.index-1
+                local done=j.finder and (j.n+j.finder.processed) or j.checked
                 local pct=math.min(99,math.floor(100*done/(2*j.n)))
                 return (j.finder and "Processing leads " or "Validating keys ")..pct.."%"..suffix,pct
             end
@@ -163,8 +163,9 @@ function S.bind(api,app,update)
         j.expected=nil
         local page=name==first and j.h.GetBrowseResults() or rows
         if type(page)~="table" or #page<1 then return abort("Empty or invalid browse page. No snapshot saved.") end
-        if #page+j.n>S.limit then return abort("Over 50000 browse keys. No partial scan saved.") end
-        j.page,j.index,j.pages=page,1,j.pages+1
+        if #page>S.limit then return abort("Over 50000 browse keys. No partial scan saved.") end
+        j.page,j.index,j.pages,j.before=page,1,j.pages+1,j.n
+        j.beforeChanges=j.trace.revisions
         local available=j.h.IsThrottledMessageSystemReady()
         if type(available)~="boolean" then return abort("Readiness unavailable. Scan stopped.") end
         j.waitReady=not available
@@ -176,19 +177,48 @@ function S.bind(api,app,update)
             local key,price,quantity,eligible=unpackRow(page[i])
             if not key then return abort("Unreadable browse data. Previous scan retained.") end
             local v=j.items[key]
+            local same=v and v[1]==price and v[2]==quantity and v[3]==eligible
             if j.verify then
-                if not v or v[1]~=price or v[2]~=quantity or v[3]~=eligible or not v[4] then return abort("Validation mismatch.") end
-                v[4]=nil
-            else
-                if v then return abort("Repeated browse key. Previous scan retained.") end
+                -- Final cache may itself contain overlap. Require one coherent
+                -- value per key and exact set equality, independent of ordering.
+                if not same then return abort("Conflicting final browse cache.") end
+                if v[4] then
+                    v[4]=nil
+                    j.checked=j.checked+1
+                end
+            elseif not v then
+                if j.n>=S.limit then return abort("Over 50000 distinct keys.") end
                 j.n=j.n+1
-                j.items[key]={price,quantity,eligible,true}
+                j.items[key]={price,quantity,eligible,j.pages}
                 j.keys[j.n]=key
+            else
+                j.trace.repeats=j.trace.repeats+1
+                if not same then
+                    if v[4]==j.pages then return abort("Conflicting summaries within page.") end
+                    -- A later page is provisional until confirmed by the full cache.
+                    v[1],v[2],v[3]=price,quantity,eligible
+                    j.trace.revisions=j.trace.revisions+1
+                end
+                v[4]=j.pages
             end
             j.index=i+1
             if clock()>=untilTime then break end
         end
-        if j.index>#page then j.page=nil end
+        if j.index>#page then
+            j.page=nil
+            if j.verify then
+                if j.checked~=j.n then return abort("Incomplete final browse cache.") end
+            elseif j.before==j.n and j.h.HasFullBrowseResults()~=true then
+                -- A genuine revision can fill one page without growing the set.
+                -- No change or consecutive non-growing pages stop pagination.
+                if j.noGrowth or j.trace.revisions==j.beforeChanges then
+                    return abort("Stalled page. No new browse keys.")
+                end
+                j.noGrowth=true
+            elseif j.pages==1 and j.n==1 and #page>1 then
+                return abort("Initial page contains only copies of one key.")
+            else j.noGrowth=false end
+        end
     end
     local function advance(j)
         local now=clock()
@@ -227,9 +257,9 @@ function S.bind(api,app,update)
         if not j.verify then
             -- One final cumulative read. Reconcile by key, allowing the client to reorder.
             local all=j.h.GetBrowseResults()
-            if #all~=j.n then return abort("Final browse count changed. Previous scan retained.") end
+            if #all<j.n or #all>S.limit then return abort("Final browse count changed. Previous scan retained.") end
             j.trace.stage="validation"
-            j.page,j.index,j.verify=all,1,true
+            j.page,j.index,j.verify,j.checked=all,1,true,0
             return
         end
         if not j.finder then
@@ -248,7 +278,7 @@ function S.bind(api,app,update)
         if rows==false then return end
         if not rows then return abort("Opportunity processing failed.") end
         j.trace.stage="commit"
-        local result=j.n.." shared keys / "..j.finder.unresolved.." unvalued / "..#rows.." leads / verify in Deep Dive"
+        local result=j.n.." shared keys / "..j.finder.unresolved.." unvalued / "..#rows.." leads / verify in listing inspection"
         if not check(j) or api.GoldFinderMarket~=review.db.raw or not review.db:publishSummary(j.at,j.keys,j.items) then
             return abort("Snapshot commit rejected.")
         end
@@ -300,7 +330,7 @@ function S.bind(api,app,update)
         -- A blocked click must not destroy the previous request trace.
         local left=review.scan:remaining()
         if left and left>0 then return false,"Cooldown "..left.."s. Last attempt in Options." end
-        local d={stage="preflight",call="not called",sent=0,updated=0,added=0,more=0,ready=0,processed=0,keys=0,pages=0,elapsed=0}
+        local d={repeats=0,revisions=0,stage="preflight",call="not called",sent=0,updated=0,added=0,more=0,ready=0,processed=0,keys=0,pages=0,elapsed=0}
         self.last=d
         local ok,began,why=pcall(begin,view)
         if not ok and job then

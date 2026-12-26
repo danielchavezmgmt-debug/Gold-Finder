@@ -241,10 +241,10 @@ function D.bind(api,app,update)
             r:clear()
             r.rows=list
             r.message=list and "Historical only / "..source.count.." variants / "..#list.." leads / scan "..timestamp(source.completed)..
-                " / verify in Deep Dive" or "Market review incomplete. Saved data preserved."
+                " / verify in listing inspection" or "Market review incomplete. Saved data preserved."
             if list and source.kind=="summary" then
                 r.message=source.count.." shared keys / "..unresolved.." unvalued / "..#list.." leads / "..
-                    timestamp(source.completed).." / verify in Deep Dive"
+                    timestamp(source.completed).." / verify in listing inspection"
             end
             update()
         end)

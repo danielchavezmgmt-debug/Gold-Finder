@@ -1,6 +1,6 @@
 # Gold Finder
 
-Version 0.14.1-dev · World of Warcraft Forever · Interface 16001
+Version 0.14.2-dev · World of Warcraft Forever · Interface 16001
 
 The complete addon is in GoldFinder/. No custom artwork or external libraries are required. This version uses native UI components and awaits in-game verification.
 
@@ -9,21 +9,23 @@ The complete addon is in GoldFinder/. No custom artwork or external libraries ar
 - No dependency on other addons. Scan Market starts one foreground summary browse at the Auction House. Use it once and avoid competing searches. Only necessary continuation pages are requested. Cancel or close the Auction House to stop further work. No automatic retries. A local 901-second minimum applies even after interruption. Last scan has no data on a new installation. Settings controls vendor hints on supported native equipment tooltips.
 - Character mode reads available money for the current budget. Manual limits reset at login or UI reload. Balance changes do not create transactions.
 - WoW saves presentation preferences and keeps ledger data per character. No balance history or synthetic investments are saved.
-- Run your own native Auction House search, click Deep Dive before selecting an equipment result, check the name and ID, then click Scan ID. Only one complete search of up to 128 auctions is supported. Results expire after 15 seconds. Deep Dive sends no queries.
+- Run your own native Auction House search, click Check listings before selecting an equipment result, check the name and ID, then click Confirm ID. Only one complete search of up to 128 auctions is supported. Results expire after 15 seconds. Inspection sends no queries.
 - Only single nonstacking weapon and armor buyouts with verified cached vendor values are considered. Compare the indicated spread with the actual listing and merchant before acting. Results can change.
 - Open Record purchase to prepare a draft, then confirm only after purchasing manually. All transactions remain manual. No transaction observation, market or disenchant pricing.
 
 ## Scan progress
 
-Watch the Opportunities footer for collected keys. Once the full shared browse arrives, the meter measures validation and vendor analysis. Only a committed snapshot reaches 100%. Options shows the most recent attempt for this session. Opening Options during a scan cancels it. Wait for an outcome first. No separate diagnostics are required.
+Watch the indicator beside Scan Market for collected keys. Once the full shared browse arrives, the meter measures validation and vendor analysis. Only a committed snapshot reaches 100%. Options > Scan diagnostics shows the most recent attempt for this session. Opening Options during a scan cancels it. Wait for an outcome first. No separate diagnostics are required.
+
+The bottom bar contains character gold, session budget and Options. Set Minimum profit in Options. The default is 10 silver. Advanced settings include sorting and confidence.
 
 ## Summary leads
 
-Last scan reviews shared asking prices. Four completed observations are kept per character. Floor is the lowest advertised price, Total covers the entire item key. There is no verified quantity at the floor. Check the actual variant, buyout and NPC value yourself. Unresolved items and stackables do not produce vendor leads. Shared pages cannot prove exclusive ownership or exhaustive market coverage. No transactions are executed.
+Last scan reviews shared asking prices. Four completed observations are kept per character. Floor is the lowest advertised price. Total listed covers the entire item key. Overlapping summaries count once and revisions must agree with the final cache. There is no verified quantity at the floor. Check the actual variant, buyout and NPC value yourself. Unresolved items and stackables do not produce vendor leads. Shared pages cannot prove exclusive ownership or exhaustive market coverage. No transactions are executed.
 
 ## Optional passive diagnostics
 
-Open the Auction House and choose Options in character mode. Start Diagnostics only when ready to observe. Active confirms registration for three event types. Shared browse updates and additions are counted separately from replication callbacks and successful replication samples. A summary scan can finish with zero replication events. No scan is required to verify registration. The observer records elapsed times, shared readiness and aggregate auction counts. It sends no auction requests. Finish Diagnostics takes the final sample. Automatic stops include closure, 180 seconds or 65,536 notifications. Last observed means no fresh final sample. Review the temporary log before restarting, reloading or logging out. Stable counts do not prove that a scan finished. No chat scripts or security changes are needed.
+Open the Auction House and choose Options > Scan diagnostics in character mode. Start Diagnostics only when ready to observe. Active confirms registration for three event types. Shared browse updates and additions are counted separately from replication callbacks and successful replication samples. A summary scan can finish with zero replication events. No scan is required to verify registration. The observer records elapsed times, shared readiness and aggregate auction counts. It sends no auction requests. Finish Diagnostics takes the final sample. Automatic stops include closure, 180 seconds or 65,536 notifications. Last observed means no fresh final sample. Review the temporary log before restarting, reloading or logging out. Stable counts do not prove that a scan finished. No chat scripts or security changes are needed.
 
 ## Notices
 

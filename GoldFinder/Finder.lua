@@ -1,6 +1,6 @@
 local _,G=...
 local M=G.money
-local F={blocked="Open the native AH and check readiness. Finish diagnostics or Deep Dive first."}
+local F={blocked="Open the native AH and check readiness. Finish diagnostics or listing inspection first."}
 G.finder=F
 
 -- Consumer for completed, locally owned snapshots only. One quote per exact link, in

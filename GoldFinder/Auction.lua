@@ -64,13 +64,14 @@ function N.auction(api,app,ports,update)
         if a.phase=="armed" and event:find("THROTTLED") then return true end
         if a.phase~="armed" or event~=changed or auction~=nil or not plain(k)
             or not visible() or job.generation~=session.generation or clock()>=job.untilTime then return false end
+        if job.target and (job.target~=k.itemID or (job.level and job.level>0 and job.level~=(k.itemLevel or 0))) then return false end
         job.key={itemID=k.itemID,itemLevel=k.itemLevel or 0,itemSuffix=0,battlePetSpeciesID=0}
         local name
         if api.C_Item.IsItemDataCachedByID(k.itemID)==true then
             name=api.C_Item.GetItemInfo(k.itemID)
         end
         if type(name)~="string" or name=="" then return false end
-        a.phase,a.label="confirm","Scan ID "..k.itemID
+        a.phase,a.label="confirm", "Confirm ID "..k.itemID
         a.message="Confirm your search only: "..name.." (ID "..k.itemID..", level "..job.key.itemLevel.."). Wait for WoW to finish."
         expire(15)
         return true
@@ -168,11 +169,11 @@ function N.auction(api,app,ports,update)
             frame:SetScript("OnUpdate",pump)
         end
     end
-    local function begin(view)
+    local function begin(view,lead)
         if not a.enabled or not app.budget or not ready() then return false end
         if a.phase~="confirm" then
             a:stop()
-            job={view=view,generation=session.generation}
+            job={view=view,generation=session.generation,target=lead and lead.itemID,level=lead and lead.level}
             a.phase,a.message="armed","Select one equipment search in WoW now. No addon requests."
             expire(30)
             return true
@@ -197,8 +198,8 @@ function N.auction(api,app,ports,update)
         frame:SetScript("OnUpdate",pump)
         return true
     end
-    function a:click(view)
-        local ok,started,why=pcall(begin,view)
+    function a:click(view,lead)
+        local ok,started,why=pcall(begin,view,lead)
         if not ok or not started then
             self:stop(ok and why or "Check native AH visibility, readiness and complete item results. Arm again.")
         end

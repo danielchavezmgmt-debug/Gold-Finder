@@ -36,6 +36,12 @@ local function create(api,kind,parent,id,click)
         base:SetAllPoints(frame)
         base:SetColorTexture(0.045,0.045,0.045,1)
         frame.gfBase=base
+        local title=frame:CreateTexture(nil,"ARTWORK")
+        if title.SetTexture then
+            title:SetTexture("Interface\\DialogFrame\\UI-DialogBox-Header")
+            title:SetPoint("TOP",frame,"TOP",0,12)
+            title:SetSize(320,64)
+        end
         if frame.SetBackdrop then
             frame:SetBackdrop({bgFile="Interface\\DialogFrame\\UI-DialogBox-Background",
                 edgeFile="Interface\\DialogFrame\\UI-DialogBox-Border",tile=true,
@@ -51,6 +57,10 @@ local function create(api,kind,parent,id,click)
         edit:SetScript("OnEscapePressed",function(self) self:ClearFocus() end)
         edit:SetScript("OnEnterPressed",function(self) self:ClearFocus() end)
         return edit
+    end
+    if id=="close" then return widget(api,"Button",parent,"UIPanelCloseButton") end
+    if id and id:match("^set%l+$") or id=="setitemTips" or id=="setallowLow" then
+        return widget(api,"CheckButton",parent,"UICheckButtonTemplate")
     end
     local cell=id and id:match("^cell")
     local tab=tabs[id]
@@ -93,17 +103,37 @@ local function window(api,app,mini)
     host.auction,host.clock=app.auction,api.GetTimePreciseSec or api.GetTime
     local root,refresh,u
     local coins=S.currency(api)
+    function host.check(control,value)
+        if control.SetChecked then control:SetChecked(value==true) end
+    end
+    function host.stamp(at)
+        if api.date then return api.date("%m/%d %H:%M",at) end
+        return at
+    end
+    function host.menu(owner,values,current,choose)
+        if not api.MenuUtil or not api.MenuUtil.CreateContextMenu then return false end
+        return pcall(api.MenuUtil.CreateContextMenu,owner,function(_,menu)
+            for _,value in ipairs(values) do
+                local v=value
+                menu:CreateRadio(G.design.labels[v] or (""..v),function() return current==v end,function() choose(v) end)
+            end
+        end)
+    end
     function host.status()
         if app.preview then return "Synthetic examples only. Use /goldfinder to return to your character." end
         if app.warning then return "Settings could not be loaded. Original saved data preserved." end
         if not app.budget then return "Character funds unavailable. Scanning disabled." end
         local a=app.auction
-        if app.browse and app.browse.message then return app.browse.message end
+        if u and u.tab~="Opportunities" then return "" end
+        if app.browse and app.browse.message then
+            if app.browse.last and app.browse.last.complete then return app.review.message or "" end
+            return app.browse.message
+        end
         if app.review and (app.review.job or app.review.message) then return app.review:status() end
         if a and a.message then return a.message end
         if app.ledgerStatus then return app.ledgerStatus end
-        if a and a.shown and a.enabled then return "Deep Dive ready / "..app.review:status() end
-        return app.review:status()
+        local last=app.review.db and app.review.db:latest()
+        return last and ("Last observation / "..host.stamp(last.at).." / verify listings before buying.") or ""
     end
     local function dimensions()
         local w,h=screen:GetWidth(),screen:GetHeight()
@@ -143,7 +173,7 @@ local function window(api,app,mini)
             local small=id:match("^cell") or id:match("^head") or id:match("^summary") or id=="status" or id=="chosen"
             f:SetFontObject(id=="brand" and "GameFontNormalLarge" or small and "GameFontHighlightSmall" or "GameFontHighlight")
         end
-        f:SetJustifyH(id:match("Label$") and "CENTER" or string.upper(a.paint.align))
+        f:SetJustifyH((id=="brand" or id:match("Label$")) and "CENTER" or string.upper(a.paint.align))
         local tint=style=="negative" and api.RED_FONT_COLOR or style=="positive" and api.GREEN_FONT_COLOR
             or (style=="selected" or style=="gold" or style=="warning") and api.NORMAL_FONT_COLOR
             or style=="disabled" and api.GRAY_FONT_COLOR or api.HIGHLIGHT_FONT_COLOR
@@ -152,7 +182,7 @@ local function window(api,app,mini)
             f:SetFontObject("GameFontHighlightSmall")
         end
         a.gfHint=hint==text and formatted or S.format(coins,id,hint,icon)
-        a:EnableMouse(a.paint.hover~=nil)
+        a:EnableMouse(a.paint.hover~=nil or id=="minLabel")
     end
     local meter
     function host.progress(label,width)
