@@ -137,8 +137,8 @@ function D.source(db,vendor,api)
     if s.kind=="summary" then
         return {origin=s.origin,kind="summary",revision=s.at,completed=s.at,complete=s.complete,count=#s.keys,
             current=function() return db:latest()==s end,
-            vendor=function(_,_,q)
-                local ok,f,reason=pcall(G.summary.vendor,api,q)
+            vendor=function(_,_,q,stats,cache)
+                local ok,f,reason=pcall(G.summary.vendor,api,q,stats,cache)
                 if ok then return f,reason end
                 return nil,"missing"
             end,
@@ -241,7 +241,7 @@ function D.bind(api,app,update)
                 return
             end
             local unresolved=r.job.unresolved
-            if list then r.stats=r.job.stats end
+            if list then r.stats=r.job.stats r.saved=r.stats end
             r:clear()
             r.rows=list
             r.failed=not list

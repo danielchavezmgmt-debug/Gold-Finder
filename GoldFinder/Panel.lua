@@ -267,7 +267,7 @@ function G.panel(create,parent,app,host)
         end)
         if app.passive then
             put("diagnostics",u.diagnostics and "Hide diagnostics" or "Scan diagnostics",216,102,172,29,"raised",function()
-                u.diagnostics=not u.diagnostics u.advanced=false
+                u.diagnostics=not u.diagnostics u.advanced=false u.statsOrigin=nil u.loadStats=false
             end)
         end
         put("reset","Restore defaults",404,102,156,29,"raised",function() u:reset() end)
@@ -280,22 +280,43 @@ function G.panel(create,parent,app,host)
                     " / continuations "..t.more.." / pages "..t.pages,28,204,650,24)
                 put("observed",t.keys.." keys / "..t.processed.." processed / "..t.repeats.." repeats / "..t.revisions.." revisions",28,234,650,24)
                 put("outcome",t.outcome or "Active",28,264,650,24)
-                if t.interrupt then put("interruption",t.interrupt,28,294,650,24,"warning") end
+                if t.interrupt then put("interruption",t.interrupt,28,290,650,24,"warning") end
             end
             local v=app.review.stats
             if v then
-                local function metric(i,text)
-                    put("metric"..i,text,28,322+25*i,650,24,i==0 and "gold" or "text")
+                if app.review.saved and app.review.fresh then
+                    if u.statsOrigin=="saved" then v=app.review.saved
+                    elseif u.statsOrigin=="fresh" then v=app.review.fresh end
+                    put("otherStats",v==app.review.saved and "View fresh scan" or "View saved review",227,316,168,26,"raised",function()
+                        u.statsOrigin=v==app.review.saved and "fresh" or "saved"
+                    end)
                 end
-                metric(0,"Latest valuation / "..v.total.." keys / "..v.valued.." valued / "..v.qualified.." qualifying")
-                metric(1,"Item data unavailable "..(v.uncached+v.missing).." (uncached "..v.uncached..") / metadata loads "..v.requested)
-                metric(2,"Unverified variant or identity "..v.identity.." / ambiguous auction "..v.auction)
-                metric(3,"Unsupported category "..v.category.." / stack or unknown stack size "..v.stack)
-                metric(4,"Missing NPC price "..v.price.." / zero sale value "..v.zero.." / other "..v.other)
-                metric(5,"Valued exclusions / no profit "..v.loss.." / below minimum "..v.minimum)
-                metric(6,"Over budget "..v.budget.." / vendor disabled "..v.filtered)
-                metric(7,"Suffix keys "..v.suffixKeys.." / valued "..v.suffixValued.." (included above)")
-                metric(8,"First exclusion wins. Budget is checked before profit. Filters affect visible rows.")
+                put("loadStats",u.loadStats and "Show valuation" or "Show metadata",28,316,188,26,"raised",function()
+                    u.loadStats=not u.loadStats
+                end)
+                local function metric(i,text)
+                    put("metric"..i,text,28,346+22*i,650,22,i==0 and "gold" or "text")
+                end
+                metric(0,v.origin.." / "..v.total.." keys / "..v.valued.." valued / "..v.qualified.." qualifying")
+                if u.loadStats then
+                    metric(1,"Provider "..(v.provider or "not applicable").." / distinct IDs "..v.ids.." / uncached eligible "..v.eligible)
+                    metric(2,"IDs cached "..v.hits.." / filled before dispatch "..v.lateHits.." / unknown "..v.unknown.." / reuse "..v.reuse.." keys")
+                    metric(3,"Queued "..v.queued.." / attempted "..v.requested.." / call returned "..v.dispatched.." / events "..v.events)
+                    metric(4,"Resolved "..v.resolved.." / failed "..v.failed.." / timed out "..v.timedOut.." / deferred "..v.deferred)
+                    metric(5,"Login attempts "..v.loginStart.." to "..v.loginEnd.." / previously attempted misses "..v.prior)
+                    metric(6,"Suffix keys "..v.suffixKeys.." / attempted "..v.variants.." / matched "..v.matched.." / failed "..(v.variants-v.matched))
+                    metric(7,"No link "..v.noLink.." / wrong link "..v.wrongLink.." / item mismatch "..v.mismatch.." / bonus matches "..v.bonus)
+                    metric(8,"Suffix keys valued "..v.suffixValued.." / call return alone does not prove resolution.")
+                else
+                    metric(1,"Item data unavailable "..(v.uncached+v.missing).." (uncached "..v.uncached..") / load attempts "..v.requested)
+                    metric(2,"Unverified variant or identity "..v.identity.." / ambiguous auction "..v.auction)
+                    metric(3,"Unsupported category "..v.category.." / stack or unknown stack size "..v.stack)
+                    metric(4,"Missing NPC price "..v.price.." / zero sale value "..v.zero.." / other "..v.other)
+                    metric(5,"Valued exclusions / no profit "..v.loss.." / below minimum "..v.minimum)
+                    metric(6,"Over budget "..v.budget.." / vendor disabled "..v.filtered)
+                    metric(7,"Suffix keys "..v.suffixKeys.." / valued "..v.suffixValued.." (included above)")
+                    metric(8,"Of over-budget keys, positive spread "..v.budgetProfit.." / also meet minimum "..v.budgetMinimum)
+                end
             end
             return
         end

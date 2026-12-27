@@ -36,13 +36,6 @@ local function create(api,kind,parent,id,click)
         base:SetAllPoints(frame)
         base:SetColorTexture(0.045,0.045,0.045,1)
         frame.gfBase=base
-        local title=frame:CreateTexture(nil,"ARTWORK")
-        if title.SetTexture then
-            title:SetTexture("Interface\\DialogFrame\\UI-DialogBox-Header")
-            title:SetPoint("TOP",frame,"TOP",0,14)
-            title:SetSize(320,54)
-            frame.gfTitle=title
-        end
         if frame.SetBackdrop then
             frame:SetBackdrop({bgFile="Interface\\DialogFrame\\UI-DialogBox-Background",
                 edgeFile="Interface\\DialogFrame\\UI-DialogBox-Border",tile=true,
@@ -174,9 +167,11 @@ local function window(api,app,mini)
                 f:SetPoint("LEFT",a,"LEFT",6,0)
                 f:SetPoint("RIGHT",a,"RIGHT",-6,0)
             end
-        elseif id=="brand" and root.gfTitle then
+        elseif id=="brand" then
             a:ClearAllPoints()
-            a:SetPoint("CENTER",root.gfTitle,"CENTER",0,0)
+            a:SetPoint("TOP",root,"TOP",0,-8)
+            f:ClearAllPoints()
+            f:SetPoint("CENTER",a,"CENTER",0,0)
         end
         if f.SetFontObject then
             local small=id:match("^summary") or id=="chosen"

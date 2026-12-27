@@ -1,6 +1,6 @@
 # Gold Finder
 
-Version 0.14.3-dev · World of Warcraft Forever · Interface 16001
+Version 0.14.4-dev · World of Warcraft Forever · Interface 16001
 
 The complete addon is in GoldFinder/. No custom artwork or external libraries are required. This version uses native UI components and awaits in-game verification.
 
@@ -10,18 +10,18 @@ The complete addon is in GoldFinder/. No custom artwork or external libraries ar
 - Character mode reads available money for the current budget. Manual limits reset at login or UI reload. Balance changes do not create transactions.
 - WoW saves presentation preferences and keeps ledger data per character. No balance history or synthetic investments are saved.
 - Select a market lead and click Check listings, or use Options > Advanced settings > Inspect next AH selection. Choose a matching result manually in WoW, verify the name and ID, then click Confirm ID. Only one complete search of up to 128 auctions is supported. Results expire after 15 seconds. Inspection sends no queries.
-- Only supported nonstacking items with matching native data and a positive NPC value qualify. Variants require an exact link. Compare the indicated spread with the actual listing and merchant before acting. Results can change.
+- Only supported single-unit comparisons with matching native data and a positive NPC value qualify. Variants require an exact link. Compare the indicated spread with the actual listing and merchant before acting. Results can change.
 - Open Record purchase to prepare a draft, then confirm only after purchasing manually. All transactions remain manual. No transaction observation, market or disenchant pricing.
 
 ## Scan progress
 
-Watch the indicator beside Scan Market for collected keys. Once the full shared browse arrives, the meter measures validation and vendor analysis. Only a committed snapshot reaches 100%. Options > Scan diagnostics shows the latest valuation and any scan attempt this session. Missing metadata and unsupported items limit coverage. Metadata loads are capped at 512 distinct item IDs per login. No extra auction queries are made to value items. Opening Options during a scan cancels it. Wait for an outcome first. No separate diagnostics are required.
+Watch the indicator beside Scan Market for collected keys. Once the full shared browse arrives, the meter measures validation and vendor analysis. Only a committed snapshot reaches 100%. Options > Scan diagnostics shows the latest valuation and any scan attempt this session. Missing metadata and unsupported items limit coverage. Show metadata separates saved and fresh valuation diagnostics. Loading is limited to four calls per slice, 16 pending and 8192 distinct IDs per login, with a 512 unresolved-attempt ceiling. Never assume a suffix shares the base NPC value. No extra auction queries are made to value items. Opening Options during a scan cancels it. Wait for an outcome first. No separate diagnostics are required.
 
 The bottom bar contains character gold, session budget and Options. Set Minimum profit in Options. The default is 10 silver. Advanced settings include sorting and confidence.
 
 ## Summary leads
 
-Opportunities shows shared asking prices. Four completed observations are kept per character. Lowest ask is the advertised floor. Total listed covers the entire item key. Overlapping summaries count once and revisions must agree with the final cache. There is no verified quantity at the floor. Check the actual variant, buyout and NPC value yourself. Unresolved items and stackables do not produce vendor leads. Shared pages cannot prove exclusive ownership or exhaustive market coverage. No transactions are executed.
+Opportunities shows shared asking prices. Four completed observations are kept per character. Lowest ask is the advertised floor. Total listed covers the entire item key. Overlapping summaries count once and revisions must agree with the final cache. There is no verified quantity at the floor. Check the actual variant, buyout and NPC value yourself. Unresolved items stay excluded. Stackable summaries require exactly one total unit. Only confirmed single-unit noncommodity buyouts support individual recording. Shared pages cannot prove exclusive ownership or exhaustive market coverage. No transactions are executed.
 
 ## Optional passive diagnostics
 

@@ -39,66 +39,218 @@ end
 
 -- Only single-unit item classes with positive, directly reported NPC proceeds.
 -- Never infer a commodity price or turn a browse floor into executable depth.
-local classes={[0]=true,[1]=true,[2]=true,[4]=true,[7]=true,[9]=true,[11]=true,[15]=true}
-function S.supported(stack,class)
-    return stack==1 and classes[class]==true
+local classes={[0]=true,[1]=true,[2]=true,[3]=true,[4]=true,[5]=true,[6]=true,
+    [7]=true,[8]=true,[9]=true,[11]=true,[13]=true,[15]=true,[16]=true}
+function S.supported(stack,class,singleBuyout)
+    return (stack==1 or singleBuyout==true and valid(stack) and stack>1) and classes[class]==true
+end
+-- Identity comes from a native item link. Display text and color can change.
+local function payload(link)
+    if type(link)~="string" or #link>1024 then return end
+    return link:match("|H(item:[^|]+)|h") or link:match("^(item:[^|]+)$")
 end
 function S.matches(link,id,suffix)
-    if type(link)~="string" then return false end
-    local key,property=link:match("item:(%d+):[^:|]*:[^:|]*:[^:|]*:[^:|]*:[^:|]*:(%-?%d*):")
-    if not key then return suffix==0 and link=="item:"..id end
-    return tonumber(key)==id and (property=="" and 0 or tonumber(property))==suffix
+    local value=payload(link)
+    if not value then return false end
+    local key,property=value:match("^item:(%d+):[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:(%-?%d*):")
+    if not key then return suffix==0 and value=="item:"..id end
+    if tonumber(key)~=id then return false end
+    local field=property=="" and 0 or tonumber(property)
+    if field==suffix then return true end
+    if field~=0 or suffix<=0 then return false end
+    -- Only the declared bonus list on the native key-specific link counts.
+    -- Never search unrelated fields or synthesize a suffix-to-bonus mapping.
+    local i,length,found=0,nil,false
+    for token in (value:sub(6)..":"):gmatch("([^:]*):") do
+        i=i+1
+        if i==13 then
+            length=tonumber(token)
+            if not valid(length) or length<1 or length>64 then return false end
+        elseif i>13 then
+            if not token:match("^%d+$") then return false end
+            if tonumber(token)==suffix then found=true end
+            if i==13+length then return found,found end
+        end
+    end
+    return false
 end
-function S.vendor(api,q)
+function S.vendor(api,q,v,cache)
     if q.unresolved then return nil,"auction" end
     if q.variant then return nil,"identity" end
     local item=api.C_Item
-    if item.IsItemDataCachedByID(q.itemID)~=true then return nil,"uncached" end
+    if cache and cache[q.itemID] then
+        if cache[q.itemID]==1 then v.reuse=v.reuse+1 end
+        cache[q.itemID]=1
+    else
+        local state=item.IsItemDataCachedByID(q.itemID)
+        if state~=true then return nil,state==false and "uncached" or "missing" end
+    end
     local target=q.itemID
+    local bonus
     if q.suffix~=0 then
+        if v then v.variants=v.variants+1 end
         local tooltip=api.C_TooltipInfo
-        if not tooltip or not tooltip.GetItemKey then return nil,"identity" end
-        local info=tooltip.GetItemKey(q.itemID,q.level,q.suffix)
+        local info=tooltip and tooltip.GetItemKey and tooltip.GetItemKey(q.itemID,q.level,q.suffix)
         target=info and info.hyperlink
-        if not S.matches(target,q.itemID,q.suffix) then return nil,"identity" end
+        if not target then
+            if v then v.noLink=v.noLink+1 end
+            return nil,"identity"
+        end
+        local match
+        match,bonus=S.matches(target,q.itemID,q.suffix)
+        if not match then
+            if v then v.wrongLink=v.wrongLink+1 end
+            return nil,"identity"
+        end
     end
     local name,link,_,level,_,_,_,stack,_,_,price,class=item.GetItemInfo(target)
     if type(name)~="string" or name=="" or type(link)~="string" then return nil,"missing" end
     if item.GetItemInfoInstant(link)~=q.itemID or (q.level~=0 and q.level~=level)
-        or not S.matches(link,q.itemID,q.suffix) or (q.suffix~=0 and link~=target) then return nil,"identity" end
-    if stack~=1 then return nil,"stack" end
-    if not S.supported(stack,class) then return nil,"category" end
+        or not S.matches(link,q.itemID,q.suffix) or (q.suffix~=0 and payload(link)~=payload(target)) then
+        if v and q.suffix~=0 then v.mismatch=v.mismatch+1 end
+        return nil,"identity"
+    end
+    if v and q.suffix~=0 then
+        v.matched=v.matched+1
+        if bonus then v.bonus=v.bonus+1 end
+    end
+    -- With exactly one unit in the entire summary, the unit and whole
+    -- listing bases coincide. No inference about larger stacks.
+    if not valid(stack) or stack<1 or (stack>1 and q.supply~=1) then return nil,"stack" end
+    if not S.supported(stack,class,q.supply==1) then return nil,"category" end
     if not valid(price) then return nil,"price" end
     if price==0 then return nil,"zero" end
     return {name=name,price=price,link=q.link,itemID=q.itemID,sellable=true,verified=true,fresh=true,complete=true}
 end
 
--- One metadata request per distinct uncached ID, shared across the login.
--- Only driven by an active foreground worker. No callbacks or retry timers.
+-- One login, one foreground valuation at a time. No retry or independent pump.
+local event="ITEM_DATA_LOAD_RESULT"
+local capacity=8192
 function S.loader(api)
-    local item=api.C_Item
-    if not item or type(item.RequestLoadItemDataByID)~="function" then return end
-    local asked,total={},0
-    return function(read,count,tick,stats)
-        local batch=0
+    local asked,total,resolved,frame={},0,0
+    return function(read,count,tick,v,job,clock)
+        local item=api.C_Item or {}
+        local cache=item.IsItemDataCachedByID
+        local request=item.RequestLoadItemDataByID
+        local known,frequency,ids={},{},{}
+        v.loginStart=total
+        v.provider=type(request)=="function" and "available" or "load API missing"
+        if type(cache)~="function" then v.provider="cache API missing" end
         for i=1,count do
-            if total>=512 then break end
             tick()
             local q=read(i)
-            stats.prepared=i
-            if q and not q.variant and not q.unresolved and not asked[q.itemID] then
-                local ok,cached=pcall(item.IsItemDataCachedByID,q.itemID)
-                if ok and cached==false then
-                    asked[q.itemID]=true
-                    total,batch=total+1,batch+1
-                    stats.requested=stats.requested+1
-                    pcall(item.RequestLoadItemDataByID,q.itemID)
-                    if batch==4 then batch=0 tick(true) end
+            if q and not q.variant and not q.unresolved then
+                local id=q.itemID
+                if not frequency[id] then ids[#ids+1]=id end
+                frequency[id]=(frequency[id] or 0)+1
+            end
+            v.prepared=math.floor(i/3)
+        end
+        v.ids=#ids
+        local function cached(id)
+            local ok,hit=pcall(cache,id)
+            if ok and hit==true then known[id]=true return true end
+            if ok and hit==false then return false end
+        end
+        local groups={{},{},{}}
+        for i,id in ipairs(ids) do
+            tick()
+            local state=cached(id)
+            if state then v.hits=v.hits+1
+            elseif state==nil then v.unknown=v.unknown+1
+            else
+                v.eligible=v.eligible+1
+                if asked[id] then v.prior=v.prior+1
+                elseif v.queued<capacity then
+                    local queue=groups[frequency[id]>=10 and 1 or frequency[id]>1 and 2 or 3]
+                    queue[#queue+1]=id
+                    v.queued=v.queued+1
                 end
             end
+            v.prepared=math.floor(count*(1+i/#ids)/3)
         end
-        stats.prepared=count
-        if stats.requested>0 then tick(true) end
+        job.cache=known
+        local pending,n,live={},0,true
+        local function stop()
+            if not live then return end
+            live=false
+            if frame then
+                frame:SetScript("OnEvent",nil)
+                pcall(frame.UnregisterEvent,frame,event)
+            end
+            job.stopLoading=nil
+        end
+        local function register()
+            if api.C_EventUtils and api.C_EventUtils.IsEventValid and api.C_EventUtils.IsEventValid(event)~=true then return false end
+            frame=frame or api.CreateFrame("Frame")
+            job.stopLoading=stop
+            frame:SetScript("OnEvent",function(_,name,id,success)
+                local entry=live and name==event and pending[id]
+                if not entry or entry.signalled then return end
+                entry.signalled,entry.ok=true,success==true
+                v.events=v.events+1
+            end)
+            return frame:RegisterEvent(event)~=false and frame:IsEventRegistered(event)==true
+        end
+        if v.queued>0 and v.provider=="available" then
+            local ok,registered=pcall(register)
+            v.provider=ok and registered and "listening" or "event unavailable"
+        end
+        local start=clock()
+        local nextBatch=start
+        local group,index=1,1
+        while v.provider=="listening" do
+            local now=clock()
+            for id,entry in pairs(pending) do
+                local done=false
+                if entry.signalled and not entry.ok then
+                    v.failed=v.failed+1 done=true
+                elseif (entry.signalled or not entry.checked or now>=entry.untilTime) and cached(id) then
+                    v.resolved=v.resolved+1 resolved=resolved+1 done=true
+                elseif now>=entry.untilTime then
+                    v.timedOut=v.timedOut+1 done=true
+                end
+                entry.checked=true
+                if done then pending[id]=nil n=n-1 end
+            end
+            local limited=total>=capacity or total-resolved>=512 or now-start>=75 or now<start
+                or v.failed+v.timedOut>=16
+            if not limited and now>=nextBatch then
+                local sent=0
+                while n<16 and sent<4 and group<=3 and total<capacity and total-resolved<512 and v.failed+v.timedOut<16 do
+                    local id=groups[group][index]
+                    if not id then group,index=group+1,1
+                    else
+                        index=index+1
+                        local state=cached(id)
+                        if state then v.lateHits=v.lateHits+1
+                        elseif state==false then
+                            asked[id]=true
+                            total,sent,v.requested=total+1,sent+1,v.requested+1
+                            pending[id]={untilTime=now+3}
+                            n=n+1
+                            local ok,result=pcall(request,id)
+                            if not ok or result==false then
+                                pending[id]=nil n=n-1 v.failed=v.failed+1
+                            else v.dispatched=v.dispatched+1 end
+                        end
+                        if clock()-now>=0.002 then break end
+                    end
+                end
+                if sent>0 then nextBatch=now+1/30 end
+            end
+            if n==0 and (limited or group>3) then break end
+            v.prepared=math.floor(count*(2+(v.requested+v.lateHits-n)/v.queued)/3)
+            tick(true)
+        end
+        if v.provider=="listening" then
+            v.provider=total>=capacity and "login limit" or total-resolved>=512 and "unresolved limit"
+                or v.failed+v.timedOut>=16 and "failure limit" or clock()-start>=75 and "time limit" or "event registered"
+        end
+        stop()
+        v.deferred=v.eligible-v.requested-v.lateHits
+        v.loginEnd=total
+        v.prepared=count
     end
 end
 
@@ -349,7 +501,9 @@ function S.bind(api,app,update)
         end
         review:clear()
         review.rows,review.message=rows,result
-        review.stats,j.trace.stats=j.finder.stats,j.finder.stats
+        review.stats,review.fresh,j.trace.stats=j.finder.stats,j.finder.stats,j.finder.stats
+        review.stats.origin="Fresh scan"
+        j.view.statsOrigin=nil
         j.trace.complete=true
         finish(j,"Complete / "..result)
         j.view:select(nil)

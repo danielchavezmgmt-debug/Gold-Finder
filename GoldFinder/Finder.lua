@@ -18,6 +18,10 @@ function F.begin(source,budget,prefs,clock,manual)
     local job={processed=0,excluded=0,unresolved=0}
     local stats={total=count,valued=0,uncached=0,missing=0,identity=0,auction=0,category=0,stack=0,
         price=0,zero=0,loss=0,minimum=0,budget=0,filtered=0,other=0,qualified=0,requested=0,prepared=0,suffixKeys=0,suffixValued=0}
+    stats.origin="Saved snapshot"
+    for _,k in ipairs({"ids","eligible","unknown","hits","lateHits","reuse","prior","queued","dispatched","events",
+        "resolved","failed","timedOut","deferred","loginStart","loginEnd","variants","matched","noLink","wrongLink",
+        "mismatch","budgetProfit","budgetMinimum","bonus"}) do stats[k]=0 end
     job.stats=stats
     local settings=G.config.load(prefs)
     local thread,deadline,left
@@ -26,7 +30,7 @@ function F.begin(source,budget,prefs,clock,manual)
         if force or left<=0 or clock()>=deadline then coroutine.yield() end
     end
     local function run()
-        if source.prepare then source.prepare(source.read,count,tick,stats) end
+        if source.prepare then source.prepare(source.read,count,tick,stats,job,clock) end
         local seen,out={},{}
         for i=1,count do
             tick()
@@ -35,7 +39,7 @@ function F.begin(source,budget,prefs,clock,manual)
                 or type(q.link)~="string" or #q.link>1024 or #q.link==0 or seen[q.link]
                 or not M.valid(q.unit) or (q.unit==0 and not q.unresolved) then return nil,"INVALID_QUOTE" end
             seen[q.link]=true
-            local fact,reason=source.vendor(q.itemID,q.link,q)
+            local fact,reason=source.vendor(q.itemID,q.link,q,stats,job.cache)
             if fact and fact.itemID==q.itemID and fact.link==q.link then
                 -- A one-unit comparison basis only, never executable depth.
                 local row=G.normalize({kind="snapshot",itemID=q.itemID,link=q.link,quantity=1,
@@ -49,6 +53,10 @@ function F.begin(source,budget,prefs,clock,manual)
                 local code=result.excluded[1] or blocked
                 reason=o and "qualified" or code=="BUDGET" and "budget" or code=="NO_PROFIT" and "loss"
                     or code=="BELOW_MINIMUM" and "minimum" or code=="FILTERED" and "filtered" or "other"
+                if reason=="budget" and M.valid(fact.price) and fact.price>q.unit then
+                    stats.budgetProfit=stats.budgetProfit+1
+                    if fact.price-q.unit>=settings.minimum then stats.budgetMinimum=stats.budgetMinimum+1 end
+                end
                 if reason~="other" then stats.valued=stats.valued+1 end
                 ports.facts[key]=nil
                 if o then
@@ -74,7 +82,8 @@ function F.begin(source,budget,prefs,clock,manual)
     end
     thread=coroutine.create(run)
     function job:cancel()
-        thread,source=nil,nil
+        if self.stopLoading then self.stopLoading() end
+        thread,source,self.cache=nil,nil,nil
         gate(nil)
     end
     local function current()

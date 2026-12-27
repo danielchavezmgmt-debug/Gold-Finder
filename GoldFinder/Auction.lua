@@ -109,7 +109,7 @@ function N.auction(api,app,ports,update)
         local key=G.itemKey({key={itemID=k.itemID,level=k.itemLevel,suffix=k.itemSuffix,species=0},link=link})
         if not ports.facts[key] then
             local name,exact,_,level,_,_,_,stack,_,_,price,class=item.GetItemInfo(link)
-            if exact~=link or (k.itemLevel~=0 and level~=k.itemLevel) or type(name)~="string" or #name==0 or not G.summary.supported(stack,class) or not positive(price) then return true end
+            if exact~=link or (k.itemLevel~=0 and level~=k.itemLevel) or type(name)~="string" or #name==0 or not G.summary.supported(stack,class,true) or not positive(price) then return true end
             ports.facts[key]={identity=key,name=name,price=price,sellable=true,verified=true,
                 fresh=true,complete=true,valueVerified=true}
         end
